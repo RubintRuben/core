@@ -44,5 +44,6 @@ private:
     void* m_hwnd = nullptr; u32 m_w = 0, m_h = 0; bool m_open = true, m_minimized = false, m_fullscreen = false; i32 m_saved[5] = {};
 };
 CORE_API string openFileDialog(void* hwnd, const char* title, const vector<std::pair<string, string>>& filters = {}); CORE_API string openFolderDialog(void* hwnd, const char* title, string_view startIn = {});
+CORE_API void whileWaiting(std::function<void()> f); // runs again and again while such a window is open, so that the program goes on drawing
 CORE_API void openInShell(string_view path); // Explorer, default program
 } // namespace core

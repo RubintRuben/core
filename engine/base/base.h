@@ -29,7 +29,7 @@ using std::string; using std::string_view; using std::vector; using std::span;
 template <class K, class V> using hash_map = std::unordered_map<K, V>;
 
 inline constexpr u32 kEngineVersion = 1;
-inline constexpr const char* kEngineVersionString = "0.3.0";
+inline constexpr const char* kEngineVersionString = "0.3.1";
 
 // ---- logging ----------------------------------------------------------------------------------------------------
 enum class LogLevel : u8 { Info, Warn, Error };

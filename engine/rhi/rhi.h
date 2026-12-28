@@ -122,7 +122,7 @@ CORE_API void resizeSwapchain(u32 w, u32 h);
 CORE_API Texture* backbuffer(); // null when headless
 CORE_API void setVsync(bool on);
 CORE_API bool vsync();
-CORE_API f64 paceSeconds(); // with v-sync: how long every picture stays on the screen, a whole number of screen refreshes; 0 = unknown, or the screen follows the game (G-Sync, FreeSync)
+CORE_API void setEvenPace(bool on); /* the editor shows as many pictures as it can */ CORE_API f64 paceSeconds(); // with v-sync: how long every picture stays on the screen, a whole number of screen refreshes; 0 = unknown, or the screen follows the game (G-Sync, FreeSync)
 CORE_API void setGameStep(f32 seconds); // how far the game moved on for this picture
 CORE_API f32 unevenMs(); // mean difference between that and the time the picture before it was really on the screen: 0 = perfectly smooth
 CORE_API void waitForSwapchain(); // low latency: blocks until the swapchain accepts a new frame

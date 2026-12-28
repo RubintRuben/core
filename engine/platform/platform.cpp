@@ -7,6 +7,8 @@
 #include <dwmapi.h>
 #include <xinput.h>
 #include <wrl/client.h>
+#include <atomic>
+#include <thread>
 #pragma comment(lib, "dwmapi.lib")
 
 namespace core {
@@ -92,12 +94,19 @@ i64 Window::message(void* hw, u32 m, u64 w, i64 l) {
     case WM_DROPFILES: { HDROP d = HDROP(w); vector<string> f; for (UINT i = 0, n = DragQueryFileW(d, UINT(-1), nullptr, 0); i < n; i++) { wchar_t b[1024]; DragQueryFileW(d, i, b, 1024); f.push_back(fs::normalize(narrow(b))); } POINT p; DragQueryPoint(d, &p); input::onMouseMove(f32(p.x), f32(p.y)); DragFinish(d); if (onDrop) onDrop(f); return 0; }
     } return DefWindowProcW(h, m, w, l);
 }
+// The windows of Explorer need a thread of the right kind (STA). The main thread belongs to the other kind since the sound was started, and a dialog on it never appears and never ends.
+// So they get a thread of their own, and the program goes on drawing until somebody has chosen
+static std::function<void()> s_meanwhile; void whileWaiting(std::function<void()> f) { s_meanwhile = std::move(f); }
+template <class F> static void onOwnThread(F&& f) {
+    std::atomic<bool> done{false}; const DWORD me = GetCurrentThreadId(); std::thread t([&] { const HRESULT ok = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); f(); if (SUCCEEDED(ok)) CoUninitialize(); done = true; PostThreadMessageW(me, WM_NULL, 0, 0); });
+    while (!done) { if (s_meanwhile) { s_meanwhile(); continue; } MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } if (!done) MsgWaitForMultipleObjects(0, nullptr, FALSE, 30, QS_ALLINPUT); } t.join();
+}
 static string dialog(void* hwnd, const char* title, const vector<std::pair<string, string>>& filters, bool folder, string_view startIn = {}) {
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); Microsoft::WRL::ComPtr<IFileOpenDialog> d; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return {}; DWORD o; d->GetOptions(&o); d->SetOptions(o | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : 0)); d->SetTitle(widen(title).c_str());
+    Microsoft::WRL::ComPtr<IFileOpenDialog> d; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return {}; DWORD o; d->GetOptions(&o); d->SetOptions(o | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : 0)); d->SetTitle(widen(title).c_str());
     if (!startIn.empty()) { std::wstring w = widen(startIn); for (auto& c : w) if (c == L'/') c = L'\\'; Microsoft::WRL::ComPtr<IShellItem> at; if (SUCCEEDED(SHCreateItemFromParsingName(w.c_str(), nullptr, IID_PPV_ARGS(&at)))) d->SetFolder(at.Get()); }
     vector<std::wstring> keep; vector<COMDLG_FILTERSPEC> spec; keep.reserve(filters.size() * 2); for (auto& [n, p] : filters) { keep.push_back(widen(n)); keep.push_back(widen(p)); spec.push_back({keep[keep.size() - 2].c_str(), keep.back().c_str()}); } if (!spec.empty()) d->SetFileTypes(UINT(spec.size()), spec.data()); if (FAILED(d->Show(HWND(hwnd)))) return {}; Microsoft::WRL::ComPtr<IShellItem> i; if (FAILED(d->GetResult(&i))) return {}; PWSTR p = nullptr; i->GetDisplayName(SIGDN_FILESYSPATH, &p); string r = p ? fs::normalize(narrow(p)) : ""; CoTaskMemFree(p); return r;
 }
-string openFileDialog(void* h, const char* t, const vector<std::pair<string, string>>& f) { return dialog(h, t, f, false); }
-string openFolderDialog(void* h, const char* t, string_view s) { return dialog(h, t, {}, true, s); }
-void openInShell(string_view p) { std::wstring w = widen(p); for (auto& c : w) if (c == L'/') c = L'\\'; ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+string openFileDialog(void* h, const char* t, const vector<std::pair<string, string>>& f) { string r; onOwnThread([&] { r = dialog(h, t, f, false); }); if (h) SetForegroundWindow(HWND(h)); return r; }
+string openFolderDialog(void* h, const char* t, string_view s) { string r; onOwnThread([&] { r = dialog(h, t, {}, true, s); }); if (h) SetForegroundWindow(HWND(h)); return r; }
+void openInShell(string_view p) { std::wstring w = widen(p); for (auto& c : w) if (c == L'/') c = L'\\'; std::thread([w] { const HRESULT ok = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL); if (SUCCEEDED(ok)) CoUninitialize(); }).detach(); }
 } // namespace core

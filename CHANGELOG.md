@@ -1,5 +1,11 @@
 # Changes
 
+## 0.3.1
+
+- The editor and games with v-sync no longer hold back pictures: an empty scene ran at 49 instead of 144 fps on a 144 Hz screen
+- Open folder, Import and Browse no longer freeze the editor
+- The editor goes on drawing while a window for choosing files is open
+
 ## 0.3.0
 
 - Scale tool: a box with handles. A side moves alone and the opposite side stays where it is, a corner keeps the proportions. Alt scales from the middle, Shift the whole thing, Ctrl in steps

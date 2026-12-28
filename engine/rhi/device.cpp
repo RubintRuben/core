@@ -288,14 +288,16 @@ static void submit() {
     ID3D12CommandList* l = g.list.Get(); g.queue->ExecuteCommandLists(1, &l);
 }
 void submitAndWait() { submit(); waitIdle(); openList(g.frames[frameSlot()]); }
-// A picture that is ready between two refreshes of the screen waits for the next one. At 100 fps on a 144 Hz screen some stay for one refresh and some for two, and every movement trembles.
-// So with v-sync all of them stay equally long: as short as this computer can hold
+// A picture that is ready between two refreshes of the screen waits for the next one. At 100 fps on a 144 Hz screen some stay for one refresh and some for two, and movements tremble a little.
+// Where it costs next to nothing (work of 13 ms, two refreshes of 6.9 ms) all of them stay equally long. Never at the price of many pictures: 63 fps are better than an even 48
 static bool ownPace() { const auto& p = g.pace; return p.period && p.nominal && p.period > p.nominal * 1.15; }
-f64 paceSeconds() { const auto& p = g.pace; return g.vsync && p.period && !ownPace() ? p.period * p.interval : 0; }
+f64 paceSeconds() { const auto& p = g.pace; return g.vsync && p.period && !ownPace() && (p.interval > 1 || p.slow < p.period * 950) ? p.period * p.interval : 0; }
+void setEvenPace(bool on) { g.pace.even = on; }
 static void keepPace(u32 refreshes, u32 pictures) {
-    auto& p = g.pace; const f64 now = timeSeconds(); static f64 last = now; const f32 dt = f32(min(now - last, .1)); last = now; if (!g.vsync || ownPace()) { p.interval = 1; p.late = 0; return; } if (now - p.changed < .15) return; // what was on its way still has the old pace
-    p.late += (saturate(f32(refreshes) / f32(pictures) - f32(p.interval)) - p.late) * (1 - std::pow(.94f, f32(pictures))); p.slow = max(g.gpuMs, p.slow - dt * 2); if (p.late > .25f && p.interval < 4) { if (now - p.calm < 3) p.retry = min(p.retry * 2, 60.); p.interval++; p.late = 0; p.slow = g.gpuMs; p.changed = now; p.calm = now; return; }
-    if (p.interval == 1 || p.slow > f32((p.interval - 1) * p.period * 930)) { p.calm = max(p.calm, now - p.retry * .5); if (p.interval > 1 && p.slow > f32((p.interval - 1) * p.period * 1000)) p.retry = 2; } else if (now - p.calm > p.retry) { p.interval--; p.late = 0; p.changed = p.calm = now; }
+    auto& p = g.pace; const f64 now = timeSeconds(); static f64 last = now; const f32 dt = f32(min(now - last, .1)); last = now; p.slow = max(g.gpuMs, p.slow - dt * 2); if (!g.vsync || !p.even || ownPace()) { p.interval = 1; p.late = 0; return; } if (now - p.changed < .15) return; // what was on its way still has the old pace
+    const f32 one = f32(p.period * 1000); const u32 need = u32(std::ceil(p.slow * 1.05f / one)), want = need >= 2 && need <= 4 && f32(need) * one < p.slow * 1.17f && now > p.wait ? need : 1; if (p.interval > 1) p.late += (saturate(f32(refreshes) / f32(pictures) - f32(p.interval)) - p.late) * (1 - std::pow(.94f, f32(pictures)));
+    if (p.interval > 1 && p.late > .2f) { /* something else holds it up */ p.retry = now - p.changed < 4 ? min(p.retry * 2, 120.) : 5; p.wait = now + p.retry; p.interval = 1; p.late = 0; p.changed = p.calm = now; return; }
+    if (want == p.interval) p.calm = now; else if (now - p.calm > .5) { p.interval = want; p.late = 0; p.changed = p.calm = now; }
 }
 // When did the pictures really appear? Windows tells the number of the screen refresh at which each of them was shown
 static f32 s_gameStep = 0; void setGameStep(f32 s) { s_gameStep = s; } f32 unevenMs() { return g.pace.uneven; }
