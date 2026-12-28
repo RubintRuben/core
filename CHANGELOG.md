@@ -1,5 +1,20 @@
 # Changes
 
+## 0.5.0
+
+- Shadows of the sun are exact: every blade of grass, leaf and stone throws its own, sharp where it touches the ground and softer further away. Nothing slides or trails behind while you walk, with ray tracing and without it
+- Bounced light no longer leaves blotches in dark rooms, in fog or after arriving at a new place
+- PostProcess.localExposure: dark rooms and bright windows in one picture, like the eye sees them
+- Own shaders: real depth out of a height map (relief, reliefTop, reliefUv, reliefShade), for bricks, planks and forest floors
+- Glowing models light their surroundings like lamps
+- Characters that start slowly climb stairs, and teleporting one by moving its entity works
+- Raycasts tell which material of a model was hit
+- The gamepad only steers the game whose window is in front
+- The window of a build keeps its size
+- Lighting without ray tracing is faster in forests, and the shadows of high branches are as soft as with it
+- Volumetric fog costs less
+- Scenes with many own shaders load faster: the shaders are built once instead of several times
+
 ## 0.4.0
 
 - Light: no more blotches with ray tracing and no more dancing dots without it. Leaves and grass keep their light while they move, fog no longer shows patches after a turn, and reflections are calmer

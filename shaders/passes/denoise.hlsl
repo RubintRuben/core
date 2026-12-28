@@ -1,6 +1,6 @@
 // Spatio-temporal denoiser used when DLSS Ray Reconstruction is off or unavailable: temporal accumulation with
 // variance estimation followed by an edge aware a-trous filter. Works on demodulated lighting.
-#include "include/common.hlsl"
+#include "include/light.hlsl"
 struct Push { uint inDiffuse, inSpecular, depth, normal, material, motion, prevDepth, prevNormal; uint histDiffuse, histSpecular, outDiffuse, outSpecular, histMoments, outMoments, step, pass, guide, reservoir; };
 ConstantBuffer<Push> g : register(b0);
 #define REUSED 2.0
@@ -20,6 +20,7 @@ float3 sharpen(Texture2D<float4> t, float2 p, int2 b, float2 size) {
     Texture2D<float> dT = ResourceDescriptorHeap[g.depth], pD = ResourceDescriptorHeap[g.prevDepth]; Texture2D<float2> mv = ResourceDescriptorHeap[g.motion]; RWTexture2D<float4> oD = ResourceDescriptorHeap[g.outDiffuse], oS = ResourceDescriptorHeap[g.outSpecular], oM = ResourceDescriptorHeap[g.outMoments]; RWTexture2D<uint2> oG = ResourceDescriptorHeap[g.guide];
     float depth = dT[px]; if (depth <= 0) { oD[px] = oS[px] = oM[px] = 0; oG[px] = 0; return; }
     float3 N = octDecode(nT[px].xy); float rough = mT[px].x; { uint2 o = uint2(round((octEncode(N) * 0.5 + 0.5) * 4095)); oG[px] = uint2(asuint(depth), o.x | (o.y << 12) | (uint(rough * 255 + 0.5) << 24)); }
+    if (g.step == 60 && rough >= 0.46 && mT[px].y <= 0 && mT[px].z <= 0 && !lampsReach(worldFromDepth(px, depth))) { oD[px] = oS[px] = oM[px] = 0; return; } // no lamps and no mirror: the sun and the light of the surroundings are not in here
     float4 d = iD[px], s = iS[px]; d.rgb = finite3(expose(d.rgb)); s.rgb = finite3(expose(s.rgb)); const float toNow = g_frame.exposure / g_frame.prevExposure;
     float3 P = worldFromDepth(px, depth); float2 cur = float2(px) + 0.5, jit = 0, prevDiff = cur + mv[px], prevSpec; const float expected = mul(g_frame.prevView, float4(P, 1)).z * -1;
     // The camera is shifted by a part of a pixel every frame. Following that shift would resample the history again and again and wash out all detail, so a pixel averages over its area instead.

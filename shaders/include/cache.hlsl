@@ -4,8 +4,11 @@
 #define CORE_CACHE_HLSL
 #include "include/common.hlsl"
 #define CACHE_BUCKET 8
-#define CACHE_SCALE 16384.0
-#define CACHE_MOST 1024u // samples of one frame that a cell adds up, more could overflow the 32 bits (64 * 16384 each)
+#define CACHE_SCALE 128.0 // of a value that is up to 8192 times as bright as white: the sky in a small window of a dark room. The dither of the samples makes up for the coarse steps
+#define CACHE_LIMIT 8192.0
+#define CACHE_MOST 1024u // samples of one frame that a cell adds up, more could overflow the 32 bits (8192 * 128 each)
+#define CACHE_STALE 0x80000000u // this cell is where a lamp has changed
+bool inside(float3 p, float4 sphere) { return distance(p, sphere.xyz) < sphere.w; }
 struct CacheKey { uint slot, check; float cell; };
 float cacheCellSize(float3 p) { float d = distance(p, g_frame.cameraPos.xyz); return g_frame.cacheCell * exp2(floor(log2(max(d * 0.125, 1)))); }
 CacheKey cacheKeyAt(float3 p, float cell, uint face) {
@@ -41,16 +44,16 @@ float4 cacheAir(float3 p, bool roof, inout Rng rng) { // mean radiance from all 
 }
 float4 cacheLookup(float3 p, float3 n, inout Rng rng) { uint at; return cacheLookup(p, n, rng, at); }
 void cacheInsert(float3 p, float3 n, float3 value, float3 albedo, float3 glow, bool plain, float dither) {
-    CacheKey k = cacheKey(p, n); RWByteAddressBuffer keys = ResourceDescriptorHeap[g_frame.cacheKeys]; RWStructuredBuffer<uint4> acc = ResourceDescriptorHeap[g_frame.cacheAccum];
+    if (inside(p, g_frame.lightHold)) return; CacheKey k = cacheKey(p, n); RWByteAddressBuffer keys = ResourceDescriptorHeap[g_frame.cacheKeys]; RWStructuredBuffer<uint4> acc = ResourceDescriptorHeap[g_frame.cacheAccum];
     for (uint i = 0; i < CACHE_BUCKET; i++) {
         uint prev; keys.InterlockedCompareExchange((k.slot + i) * 4, 0, k.check, prev);
         if (prev == 0 || prev == k.check) {
             RWStructuredBuffer<uint2> col = ResourceDescriptorHeap[g_frame.cacheColors]; float3 a, e; if (prev != 0 && cacheColor(k.slot + i, a, e)) { albedo = lerp(a, albedo, 0.1); glow = lerp(e, glow, 0.1); } const uint3 q = uint3(min(sqrt(saturate(albedo)) * 1023 + dither, 1023)); if (prev == 0 || plain || col[k.slot + i].x >> 30 != 1) col[k.slot + i] = uint2(q.x | q.y << 10 | q.z << 20 | (plain ? 2u : 1u) << 30, packGlow(glow));
-            uint3 v = uint3(min(value * g_frame.exposure, 64) * CACHE_SCALE); uint count; InterlockedAdd(acc[k.slot + i].w, 1, count); if (count < CACHE_MOST) { InterlockedAdd(acc[k.slot + i].x, v.x); InterlockedAdd(acc[k.slot + i].y, v.y); InterlockedAdd(acc[k.slot + i].z, v.z); } return; }
+            uint3 v = uint3(min(value * g_frame.exposure, CACHE_LIMIT) * CACHE_SCALE + dither); uint count; InterlockedAdd(acc[k.slot + i].w, 1, count); if (inside(p, g_frame.lightStale)) InterlockedOr(acc[k.slot + i].w, CACHE_STALE); if ((count & ~CACHE_STALE) < CACHE_MOST) { InterlockedAdd(acc[k.slot + i].x, v.x); InterlockedAdd(acc[k.slot + i].y, v.y); InterlockedAdd(acc[k.slot + i].z, v.z); } return; }
     }
 }
-void cacheInsertAir(float3 p, bool roof, float3 value) {
-    const CacheKey k = cacheKeyAir(p, roof); RWByteAddressBuffer keys = ResourceDescriptorHeap[g_frame.cacheKeys]; RWStructuredBuffer<uint4> acc = ResourceDescriptorHeap[g_frame.cacheAccum];
-    for (uint i = 0; i < CACHE_BUCKET; i++) { uint prev; keys.InterlockedCompareExchange((k.slot + i) * 4, 0, k.check, prev); if (prev == 0 || prev == k.check) { const uint3 v = uint3(min(value * g_frame.exposure, 64) * CACHE_SCALE); uint count; InterlockedAdd(acc[k.slot + i].w, 1, count); if (count < CACHE_MOST) { InterlockedAdd(acc[k.slot + i].x, v.x); InterlockedAdd(acc[k.slot + i].y, v.y); InterlockedAdd(acc[k.slot + i].z, v.z); } return; } }
+void cacheInsertAir(float3 p, bool roof, float3 value, float dither) {
+    if (inside(p, g_frame.lightHold)) return; const CacheKey k = cacheKeyAir(p, roof); RWByteAddressBuffer keys = ResourceDescriptorHeap[g_frame.cacheKeys]; RWStructuredBuffer<uint4> acc = ResourceDescriptorHeap[g_frame.cacheAccum];
+    for (uint i = 0; i < CACHE_BUCKET; i++) { uint prev; keys.InterlockedCompareExchange((k.slot + i) * 4, 0, k.check, prev); if (prev == 0 || prev == k.check) { const uint3 v = uint3(min(value * g_frame.exposure, CACHE_LIMIT) * CACHE_SCALE + dither); uint count; InterlockedAdd(acc[k.slot + i].w, 1, count); if (inside(p, g_frame.lightStale)) InterlockedOr(acc[k.slot + i].w, CACHE_STALE); if ((count & ~CACHE_STALE) < CACHE_MOST) { InterlockedAdd(acc[k.slot + i].x, v.x); InterlockedAdd(acc[k.slot + i].y, v.y); InterlockedAdd(acc[k.slot + i].z, v.z); } return; } }
 }
 #endif

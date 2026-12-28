@@ -5,7 +5,7 @@
 
 namespace core {
 struct Pose; struct ModelData;
-struct RayHit { bool hit = false; Entity entity; float3 point, normal; f32 distance = 0; explicit operator bool() const { return hit; } };
+struct RayHit { bool hit = false; Entity entity; float3 point, normal; f32 distance = 0; i32 material = -1; /* which of the materials of a MeshRenderer lies there (collider made from the model), -1: unknown */ explicit operator bool() const { return hit; } };
 class CORE_API Physics : NoCopy {
 public:
     Physics(); ~Physics();

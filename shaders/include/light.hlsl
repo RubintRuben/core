@@ -31,10 +31,14 @@ LightSample sampleLight(Light L, uint prim, float3 p, float2 u) {
     s.irradiance = C * att; return s;
 }
 void lightBounds(Light L, out float3 c, out float r) { // a sphere around the light source
-    c = float3(L.px, L.py, L.pz); r = L.radius; if (L.type == LIGHT_MESH) { Instance inst = loadInstance(L.extra); c = mulPoint(inst.world, loadMesh(inst.mesh).sphere.xyz); } else if (L.type == LIGHT_RECT) r = length(float2(L.cosInner, L.cosOuter));
+    c = float3(L.px, L.py, L.pz); r = L.radius; if (L.type == LIGHT_RECT) r = length(float2(L.cosInner, L.cosOuter));
 }
 // Can this light be seen at p at all, at the current exposure? In daylight most lamps cannot, and looking at one costs far more than this test.
 // f0 and alpha describe the highlight of the surface; f0 = 0 leaves it out.
+bool lightMatters(Light L, float3 p, float3 n, float3 v, float f0, float alpha);
+bool lampsReach(float3 p) { // does any lamp shine as far as here? A few small lamps in a room must not cost anything in the forest around it
+    if (g_frame.lightCount == 0) return false; if (g_frame.lightCount > 16) return true; for (uint i = 0; i < g_frame.lightCount; i++) if (lightMatters(loadLight(i), p, 0, 0, 0, 0)) return true; return false;
+}
 bool lightMatters(Light L, float3 p, float3 n, float3 v, float f0, float alpha) {
     float3 c; float r; lightBounds(L, c, r);
     const float a = distance(p, c); if (L.type != LIGHT_MESH && a > L.range + r) return false; const float d = max(a - r, r * 0.5 + 0.01); float gain = 1;

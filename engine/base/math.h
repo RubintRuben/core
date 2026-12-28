@@ -55,6 +55,7 @@ inline f32 distance(float3 a, float3 b) { return length(a - b); }
 inline float3 normalize(float3 a) { f32 l = length(a); return l > 1e-20f ? a / l : float3(0, 0, 0); }
 inline float3 min(float3 a, float3 b) { return {min(a.x, b.x), min(a.y, b.y), min(a.z, b.z)}; }
 inline float3 max(float3 a, float3 b) { return {max(a.x, b.x), max(a.y, b.y), max(a.z, b.z)}; }
+inline float3 clamp(float3 v, float3 lo, float3 hi) { return min(max(v, lo), hi); }
 inline float3 lerp(float3 a, float3 b, f32 t) { return a + (b - a) * t; }
 inline float3 damp(float3 a, float3 b, f32 rate, f32 dt) { return lerp(b, a, std::exp(-rate * dt)); }
 inline float3 abs(float3 a) { return {std::fabs(a.x), std::fabs(a.y), std::fabs(a.z)}; }

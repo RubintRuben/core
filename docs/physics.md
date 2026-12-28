@@ -35,7 +35,7 @@ nav from=0,0,3 to=8,0,-8
 stop
 ```
 
-- `physics()`: `raycast sphereCast overlapSphere overlapBox explode addImpulse addImpulseAt setVelocity velocity teleport waterDepth setGravity`. Rays take a layer mask and an entity to ignore, never hit sensors.
+- `physics()`: `raycast sphereCast overlapSphere overlapBox explode addImpulse addImpulseAt setVelocity velocity teleport waterDepth setGravity`. Rays take a layer mask and an entity to ignore, never hit sensors. `RayHit` has `entity point normal distance` and `material`: which material of the model was struck (for the sound of a step or the mark of a bullet), -1 when the collider is not the model itself.
 - Characters: `CharacterController` + `physics().moveCharacter(w, e, velocity, dt)` each update; it slides, climbs steps, rides on moving platforms; read `grounded`, `velocity`, `water` afterwards. Example in `docs/code.md`.
 - Vehicles: set `throttle steer brake handbrake` from code, read `speed` (m/s), `rpm`, `gear`. `type:Motorcycle` balances. Give wheels a child with the model or put the MeshRenderer on the wheel itself.
 - Ragdoll: `active=true` at death or impact, false: gets up into the animation within `getUp` seconds. Works with every skinned model.

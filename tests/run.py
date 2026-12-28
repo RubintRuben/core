@@ -420,6 +420,19 @@ def test_vehicles():
     near([rider['at'][0], rider['at'][1] - platform['at'][1]], [platform['at'][0], .25], .12, 'the rider moves with the platform')
 
 
+def test_stairs():
+    """Characters climb stairs at every pace, also when the game speeds them up bit by bit; one that was put somewhere else goes on from there; a ray knows the material that it hits"""
+    (P / 'src/climb.cpp').write_text('#include "core.h"\nusing namespace core;\nstruct Climb { float speed = 1.9f; bool soft = false; void update(World& w, Entity e, float dt) { auto* c = w.get<CharacterController>(e); float3 v = c->velocity; const float g = soft ? 1 - std::exp(-dt * 7.5f) : 1.f; v.x = lerp(v.x, 0.f, g); v.z = lerp(v.z, -speed, g); v.y = c->grounded ? 0.f : v.y - 9.81f * dt; physics().moveCharacter(w, e, v, dt); } };\nCORE_COMPONENT(Climb, CORE_FIELD(speed), CORE_FIELD(soft))\n')
+    steps = [f'entity.create Step{i} position=0,{.168 * (i + .5):.4f},{-1 - .295 * (i + .5):.4f} scale=9,.168,.295 MeshRenderer.model=core:cube Collider={{}}' for i in range(10)]
+    r = run('\n'.join(['code.build', 'scene.new', 'entity.create Floor position=0,-.5,0 scale=20,1,40 MeshRenderer.model=core:cube Collider={}', *steps, 'entity.create Top position=0,1.6,-7 scale=9,.16,6 MeshRenderer.model=core:cube Collider.shape=Mesh',
+        *[f'entity.create {n} position={x},.05,1 CharacterController={{height:1.78,radius:.24,stepHeight:.32}} Climb={{speed:{v},soft:{s}}}' for n, x, v, s in (('Hard', -3, 1.9, 'false'), ('Soft', -1, 1.9, 'true'), ('Runner', 1, 4.6, 'true'), ('Slow', 3, .8, 'true'))],
+        'play', 'wait 180', 'entity.get Hard', 'entity.get Soft', 'entity.get Runner', 'raycast 4,3,-7 0,-1,0', 'entity.set Slow position=3,1.8,-6', 'wait 2', 'entity.get Slow', 'stop']))
+    hard, soft, runner, slow = parts(r); hit = [x for x in r if 'hit' in x][0]
+    for n, c, far in (('hard', hard, -4.6), ('soft', soft, -4.0)): assert abs(c['at'][1] - 1.68) < .03 and far - 1.2 < c['at'][2] < far + .7, f'{n} should be at the top of the stairs: {c["at"]}'
+    assert runner['at'][2] < -8, f'the runner should be far beyond the stairs: {runner["at"]}'
+    assert slow['at'][2] < -5.9 and slow['at'][1] > 1.6, f'put on the top it should go on from there: {slow["at"]}'; assert hit['hit'] and hit['material'] == 0, hit
+
+
 def test_moving_colliders():
     """What has a Collider but no RigidBody takes its body along: a door that opens lets a character through, a crate falls from a shelf that goes away"""
     (P / 'src/gate.cpp').write_text('#include "core.h"\nusing namespace core;\nstruct Gate { bool open = false; float now = 0; void update(World& w, Entity e, float dt) { const float to = open ? 100.f : 0.f; now += clamp(to - now, -200 * dt, 200 * dt); w.setRotation(e, fromEuler({0, now, 0})); } };\nCORE_COMPONENT(Gate, CORE_FIELD(open))\n'

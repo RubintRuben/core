@@ -93,8 +93,8 @@ Registered fields appear in the editor, in scenes and in saved games; `State{}` 
 
 ## What costs time (RTX 2060 SUPER, 1080p, DLSS Performance)
 
-Ray tracing off (`render lighting=Fast`) saves a third of the time, in a dense forest a tenth. City with 20 000 objects and 500 lamps 100 to 115 fps, with 100 000 objects 90, showcase 140. Of 8 ms ray traced light takes 3, DLSS 2, the denoiser 2: nearly constant, the number of objects hardly matters. Terrain with 56 000 plants 150 fps and more at 720p. Dense forest with 29 000 plants and a first person weapon 100 to 110. Cheap: decals 0.01 ms, 100 traced sounds 0.2 ms, 1700 particles 0.1 ms, volumetric fog 0.4 ms, depth of field 0.2 ms, motion blur 0.1 ms, 300 animated people below 1 ms, 3000 walking agents 2 ms.
-Rules: many different lamps are fine. Repeat models instead of making new ones. Agents without a CharacterController are far cheaper. `shadows:false` for dense grass. 2D runs at several hundred fps.
+Ray tracing off (`render lighting=Fast`) saves a quarter of the time in open scenes, a tenth in a dense forest and nothing in closed rooms: on an RTX card keep the rays, it is for the others. City with 20 000 objects and 500 lamps 100 to 115 fps, with 100 000 objects 90, showcase 135. Of 10 ms bounced light takes 3, the shadow of the sun 1.5, DLSS 2, volumetric fog up to 1.5: nearly constant, the number of objects hardly matters. Terrain with 56 000 plants 150 fps and more at 720p. Dense forest with 29 000 plants 95 to 100, inside a ruined house with 650 objects 160. Cheap: decals 0.01 ms, 100 traced sounds 0.2 ms, 1700 particles 0.1 ms, depth of field 0.2 ms, motion blur 0.1 ms, 300 animated people below 1 ms, 3000 walking agents 2 ms.
+Rules: many different lamps are fine. Repeat models instead of making new ones. Agents without a CharacterController are far cheaper. Shadows of dense grass cost about 1 ms (`Foliage.shadows=false` saves it). 2D runs at several hundred fps.
 
 ## Not there
 

@@ -40,6 +40,7 @@ using uint = u32; struct uint2 { u32 x, y; }; struct uint4 { u32 x, y, z, w; }; 
 #define RAYMASK_SHADOW 2u
 #define RAYMASK_SCATTER 4u     // for blurred light, which goes straight through clear water and panes
 #define RAYMASK_VISIBLE 1u
+#define RAYMASK_FINE 16u       // grass and other small plants: their shadows count where one sees them, not for fog and the light that goes round
 
 #define NO_INDEX 0xFFFFFFFFu
 #define MESHLET_CHUNK 64
@@ -117,7 +118,7 @@ struct Particle { float3 position; float age; float3 velocity; float life; float
 #define DECAL_WORDS 8
 #define DECAL_MAX (DECAL_WORDS * 32)
 struct Decal { float4 toLocal[3]; float4 bounds, color, surface, fade; uint texBase, texNormal, texOrm, pad; }; // surface: roughness, metallic (negative = keep), emission, colour on; fade: cosine limit, 1 / edge
-struct ShadowView { ROW_MAJOR float4x4 clip; float4 rect, info, origin; }; // rect: scale and place in the atlas; info: metres per texel, metres of depth, smallest radius in texels, 1 / width. Lamps: texel per depth, 0, near plane, used; origin: position and range
+struct ShadowView { ROW_MAJOR float4x4 clip; float4 rect, info, origin; }; // rect: scale and place in the atlas; info: metres per texel, metres of depth, smallest radius in texels, 1 / width. origin.x: nothing further towards the light is in this map, .y: where its depth begins. Lamps: texel per depth, 0, near plane, used; origin: position and range
 struct FogBox { float4 toLocal[3]; float4 color, shape, wind; }; // color.w = density; shape: ball, softness, noise, noise scale; wind.w = emission
 struct FrameConstants {
     ROW_MAJOR float4x4 view;
@@ -154,6 +155,8 @@ struct FrameConstants {
     uint4 lampShadows;                     // lights with a shadow map
     int4 openCells;                        // which part of the sky every place sees: first cell; w = 1: there are cells
     uint openMap, openAge, glowMap, glowOut;          // glowMap: light of the surfaces that the camera has seen in these cells
+    float4 lightHold, lightStale;          // spheres: a lamp may just be flashing (the light cache waits), a lamp has changed for good (the light cache learns anew)
+    uint lightEpoch, pad0, pad1, pad2;     // counts the changes, 1 to 255
 };
 #define FRAME_FLAG_REFERENCE 1u
 #define FRAME_FLAG_SKY_ENVMAP 2u

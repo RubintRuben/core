@@ -12,6 +12,7 @@ float3 hitEmission(Surface h, bool smooth) { return smooth || !(h.flags & SURF_L
 float3 cacheNormal(Surface s) { return (s.flags & SURF_LOOSE) ? 0 : s.geoNormal; }
 // A steep ripple can mirror a flat view ray into the surface it came from, where it would only hit the same water again: it leaves upwards instead
 float3 mirrored(float3 d, float3 n, float3 gn) { const float3 r = reflect(d, n); const float k = dot(r, gn); return k < 0.02 ? normalize(r + gn * (0.02 - 2 * min(k, 0))) : r; }
+float3 clampFirefly(float3 v, float limit) { float l = luminance(v) * g_frame.exposure; return l > limit ? v * (limit / l) : v; }
 struct Path { float3 origin, dir; float3 T; float cone, spread; uint stage; bool inside, smooth; };
 // Radiance arriving along the path, times its throughput
 float3 tracePath(Path p, uint refreshDice, inout Rng rng, out float hitT, float clear = 0) {
@@ -44,7 +45,7 @@ float3 tracePath(Path p, uint refreshDice, inout Rng rng, out float hitT, float 
         // Sunlight that glances off this surface into the path. The cache only knows diffuse light, and polished floors throw a lot of sun at the walls.
         Surface q = s; if (!p.smooth) q.roughness = max(s.roughness, LIGHT_RAY_ROUGHNESS); float3 glint = sunEnabled() ? (last ? 1 : p.T) * evalBrdf(q, -p.dir, g_frame.sunDirection.xyz).specular * g_frame.sunColor.rgb : 0; const bool glints = luminance(glint) * g_frame.exposure > 0.01;
         const bool shade = !follow && !last; float4 c = shade && useCache && h.t > cacheCellSize(s.position) * (float(refreshDice) + 0.5) / 16 ? cacheLookup(s.position, cacheNormal(s), rng) : 0; if (shade) { shaded = true; shadeT = p.T * albedo; shadeA = s.diffuseAlbedo() + specularAlbedo(s.f0(), 0.5, s.roughness) * (1 - 0.5 * s.transmission); shadeE = hitEmission(s, false); plain = s.roughness > 0.4 && s.metallic < 0.5 && !(s.flags & SURF_LIGHT); cached = c.rgb; fromCache = c.w >= 8; } const bool refresh = shade && !(fromCache && refreshDice >= (c.w < 48 ? 4 : 1));
-        if (refresh || glints) { bool sun; const float3 d = directIrradiance(s.position, s.normal, s.geoNormal, rng, !refresh, sun); if (!last) e = d; if (glints && sun) { if (last) e += glint; else L += glint; } }
+        if (refresh || glints) { bool sun; const float3 d = directIrradiance(s.position, s.normal, s.geoNormal, rng, !refresh, sun); if (!last) e = d; if (glints && sun) { if (p.stage != STAGE_FOLLOW) glint = clampFirefly(glint, 200); if (last) e += glint; else L += glint; } }
         if (last) break;
         if (follow) { p.T *= nextT; p.origin = offsetRay(s.position, s.geoNormal); p.dir = nextDir; p.smooth = true; continue; }
         if (!refresh) break;
@@ -54,5 +55,4 @@ float3 tracePath(Path p, uint refreshDice, inout Rng rng, out float hitT, float 
     if (shaded) { if (useCache && insert) cacheInsert(shadeP, shadeN, e, shadeA, shadeE, plain, rng.white()); L += shadeT * (fromCache ? cached : e); }
     return L;
 }
-float3 clampFirefly(float3 v, float limit) { float l = luminance(v) * g_frame.exposure; return l > limit ? v * (limit / l) : v; }
 #endif

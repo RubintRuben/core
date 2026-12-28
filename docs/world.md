@@ -7,7 +7,7 @@ sculpt flatten [0,0] radius=30
 sculpt raise [[60,-80],[120,-60]] radius=15 strength=8
 paint 2 [[0,0],[40,-20],[90,-30]] radius=3
 ground [[0,0],[60,-80]]
-add Grass parent=land Foliage={models:["core:grass"],density:4,radius:50,shadows:false}
+add Grass parent=land Foliage={models:["core:grass"],density:4,radius:50}
 add Trees parent=land Foliage={models:["core:tree","core:tree2","core:pine"],density:.01,radius:600,cluster:.6,trunk:.25}
 add Rocks parent=land Foliage={models:["core:rock","core:rock3"],density:.01,radius:300,scale:[.5,2.5],sink:.2}
 add Sea position=0,-2,0 scale=2000,1,2000 MeshRenderer={model:"core:grid200",materials:["assets/sea.mat"]}

@@ -38,11 +38,12 @@ void msMain(uint3 gid : SV_GroupID, uint ti : SV_GroupIndex, out vertices VOut v
 #ifdef MASKED
 uint psMain(VOut i, POut p) : SV_Target {
     Material m = loadMaterial(p.material); if (!(m.flags & (MAT_ALPHA_MASK | MAT_ALPHA_BLEND))) return p.id;
-    float a = m.baseColor.a; if (m.texBase != NO_INDEX) { Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(m.texBase)]; a *= t.SampleBias(s_aniso, i.uv, g_frame.mipBias).a; }
+    float a = m.baseColor.a, small = 0; if (m.texBase != NO_INDEX) { Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(m.texBase)]; a *= t.SampleBias(s_aniso, i.uv, g_frame.mipBias).a; small = smoothstep(1.2, 2.6, t.CalculateLevelOfDetail(s_aniso, i.uv) + g_frame.mipBias); }
 #if CORE_CUSTOM
     const float2 dx = ddx(i.uv), dy = ddy(i.uv); if (m.flags & MAT_CUSTOM_ALPHA) { SurfaceInput s = (SurfaceInput)0; s.uv = i.uv; s.position = worldFromDepth(uint2(i.pos.xy), i.pos.w); s.time = g_frame.prevCameraPos.w; s.uvDx = dx; s.uvDy = dy; s.uvSize = sqrt(length(dx) * length(dy)); s.pixelSize = i.pos.w * g_frame.pixelSpread; s.primary = true; s.material = p.material; a = customAlpha(customId(m.flags), a, s); }
 #endif
-    if (m.flags & MAT_ALPHA_MASK) { if (a < m.alphaCutoff) discard; }
+    if (m.flags & MAT_ALPHA_MASK) { // far away a pixel holds many needles: as much of it is there as they cover, instead of all or nothing, which turned twigs into flat boards
+        const float turn = frac(52.9829189 * frac(dot(floor(i.pos.xy) + 5.588238 * (g_frame.frameIndex & 63), float2(0.06711056, 0.00583715)))); if (a < lerp(m.alphaCutoff, lerp(0.12, 0.95, turn), small)) discard; }
     else { Rng r = makeRng(uint2(i.pos.xy), g_frame.frameIndex, 77); if (a < max(r.next(), 1e-3)) discard; }
     return p.id;
 }

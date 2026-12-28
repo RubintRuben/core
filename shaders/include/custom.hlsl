@@ -27,9 +27,21 @@ float4 texTriplanar(uint t, float repeat, SurfaceInput i, float sharp = 6) {
     float3 w = pow(abs(i.normal), sharp); if (!i.primary) w = w.y >= max(w.x, w.z) ? float3(0, 1, 0) : w.x > w.z ? float3(1, 0, 0) : float3(0, 0, 1); /* one projection is enough for rays */ w /= w.x + w.y + w.z; float4 c = 0;
     if (w.y > 0.02) c += texTop(t, repeat, i) * w.y; if (w.x > 0.02) c += texPlane(t, float2(i.position.z, -i.position.y), float2(i.posDx.z, -i.posDx.y), float2(i.posDy.z, -i.posDy.y), repeat, i) * w.x; if (w.z > 0.02) c += texPlane(t, float2(i.position.x, -i.position.y), float2(i.posDx.x, -i.posDx.y), float2(i.posDy.x, -i.posDy.y), repeat, i) * w.z; return c;
 }
+// Depth out of a height map (channel, 1 = top) for grounds and walls near the camera: how far the point that is really seen lies away. depth: metres from bottom to top, repeat: metres that the texture covers. Top: from above, metres in xz. Uv: along i.uv, in uv units
+float2 relief(uint t, uint channel, float2 at, float2 slope, float depth, float lod) {
+    Texture2D<float4> x = ResourceDescriptorHeap[NonUniformResourceIndex(t)]; const uint steps = 14; const float2 d = slope * (depth / steps); float2 q = at; float h = 1;
+    for (uint k = 1; k <= steps; k++) { const float2 n = q + d; const float now = 1 - float(k) / steps, m = x.SampleLevel(s_wrap, n, lod)[channel]; if (m >= now) { /* halve the step: a straight line between two steps would draw the steps along every sharp edge */ float2 lo = q, hi = n; float a = h, b = now; for (uint r = 0; r < 4; r++) { const float2 c = (lo + hi) * 0.5; const float y = (a + b) * 0.5; if (x.SampleLevel(s_wrap, c, lod)[channel] >= y) { hi = c; b = y; } else { lo = c; a = y; } } return hi - at; } q = n; h = now; } return q - at;
+}
+float reliefShade(uint t, uint channel, float2 at, float2 toLight, float depth, float lod) { // 0..1 how much of the light is kept away from the point at by the relief around it. toLight: direction to the lamp along the surface divided by its height above it, in uv units per metre
+    Texture2D<float4> x = ResourceDescriptorHeap[NonUniformResourceIndex(t)]; const float h = x.SampleLevel(s_wrap, at, lod)[channel]; float s = 0; for (uint k = 1; k <= 6; k++) { const float up = (1 - h) * k / 6; s = max(s, (x.SampleLevel(s_wrap, at + toLight * (up * depth), lod)[channel] - h - up) * (7 - k)); } return saturate(s * 1.5);
+}
+float2 reliefTop(uint t, uint channel, float repeat, float depth, SurfaceInput i) { if (!hasTex(t) || !i.primary || depth <= 0) return 0; return relief(t, channel, i.position.xz / repeat, -i.viewDir.xz / max(i.viewDir.y, 0.22) / repeat, depth, texLod(t, i.pixelSize / repeat)) * repeat; }
+float2 reliefUv(uint t, uint channel, float repeat, float depth, SurfaceInput i) { if (!hasTex(t) || !i.primary || depth <= 0) return 0; const float3 a = safeNormalize(i.tangent.xyz - i.normal * dot(i.normal, i.tangent.xyz)), b = cross(i.normal, a) * i.tangent.w; return relief(t, channel, i.uv, -float2(dot(i.viewDir, a), -dot(i.viewDir, b)) / max(dot(i.viewDir, i.normal), 0.22) / repeat, depth, texLod(t, i.uvSize)); }
 float3 unpackNormal(float4 t, float strength = 1) { float2 xy = (t.xy * 2 - 1) * strength; return float3(xy, sqrt(saturate(1 - dot(xy, xy)))); }
 float3 tangentToWorld(float3 n, SurfaceInput i) { float3 t = safeNormalize(i.tangent.xyz - i.normal * dot(i.normal, i.tangent.xyz)), b = cross(i.normal, t) * i.tangent.w; return normalize(t * n.x + b * n.y + i.normal * n.z); }
 float3 topToWorld(float3 n, float3 surfaceNormal) { return normalize(float3(surfaceNormal.x + n.x, surfaceNormal.y * n.z, surfaceNormal.z + n.y)); } // normal map projected from above (whiteout blending)
+
+float3 sunDirection() { return g_frame.sunDirection.xyz; } // to the sun or the moon
 
 // ---- wind: set in the Environment, the same for all plants ----
 float2 windDirection() { return g_frame.wind.xy; } float windStrength() { return g_frame.wind.z; } // 1 = a breeze

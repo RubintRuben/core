@@ -1,4 +1,4 @@
-// Ray traced lighting: sun shadows, ReSTIR direct light sampling and one traced bounce that ends in the radiance cache.
+// Ray traced lighting (the sun has passes of its own, see sun.hlsl): ReSTIR direct light sampling and one traced bounce that ends in the radiance cache.
 // Every kind of ray is traced from exactly one place in the code. Calling the tracing functions from several places inlines a copy for each
 // call; that made a shader seven times the size of the reference path tracer, and it hung the GPU (see include/rt.hlsl).
 // Output is demodulated: diffuse excludes the albedo, specular excludes the specular albedo. w = hit distance.
@@ -45,19 +45,18 @@ Surface loadSurface(uint2 px, float depth) {
     Surface s; s.position = worldFromDepth(px, depth); s.normal = octDecode(n.xy); s.geoNormal = octDecode(n.zw); s.baseColor = a.rgb * a.rgb; s.metallic = a.a; s.roughness = max(m.x, 0.02); s.transmission = m.y; s.clearcoat = m.z; s.clearcoatRoughness = 0.05; unpackIor(m.w, m.y, s.ior, s.translucency); s.emissive = 0; s.alpha = 1; s.attenuation = 0; s.flags = 0; s.frontFace = true; return s;
 }
 
-// Sun and local lights. A pass of its own: two medium shaders run faster than a big one, and a big one hung the GPU.
+// Local lights. A pass of its own: two medium shaders run faster than a big one, and a big one hung the GPU.
 [numthreads(8, 8, 1)] void direct(uint2 px : SV_DispatchThreadID) {
     if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return;
     Texture2D<float> depthT = ResourceDescriptorHeap[g.depth]; RWTexture2D<float4> oD = ResourceDescriptorHeap[g.outDiffuse], oS = ResourceDescriptorHeap[g.outSpecular]; float depth = depthT[px];
-    if (depth <= 0) { oD[px] = 0; oS[px] = 0; if (g_frame.lightCount) { RWTexture2D<uint4> r = ResourceDescriptorHeap[g.reservoir]; r[px] = uint4(NO_INDEX, 0, 0, 0); } return; }
+    if (depth <= 0 || !lampsReach(worldFromDepth(px, depth))) { oD[px] = 0; oS[px] = 0; if (g_frame.lightCount) { RWTexture2D<uint4> r = ResourceDescriptorHeap[g.reservoir]; r[px] = uint4(NO_INDEX, 0, 0, 0); } return; }
     Surface s = loadSurface(px, depth); float3 v = normalize(g_frame.cameraPos.xyz - s.position), o = offsetRay(s.position, s.geoNormal), diffuse = 0, specular = 0; Rng rng = makeRng(px, g_frame.frameIndex, 0); rng.state = pcg(rng.state);
     Survivor o1; const bool few = lightsAreFew(); const uint steps = g_frame.lightCount == 0 ? 1 : few ? 2 : 3;
-    for (uint k = 0; k < steps; k++) { // 0 = sun, 1 = the best new candidate, 2 = the light that is used
+    for (uint k = 1; k < steps; k++) { // 1 = the best new candidate, 2 = the light that is used
         float3 l = s.normal, d = 0, sp = 0; float dist = FLT_BIG; bool known = false;
-        if (k == 0) { if (sunEnabled()) { l = sunDirectionSample(rng.next2()); BrdfEval b = evalBrdf(s, v, l); d = b.diffuse * g_frame.sunColor.rgb; sp = b.specular * g_frame.sunColor.rgb; } }
-        else { if (k == 1) o1 = candidates(px, s, v, rng); else known = !reuse(px, s, v, depth, rng, o1); l = o1.ls.dir; dist = o1.ls.dist * 0.999; d = o1.b.diffuse * o1.ls.irradiance * o1.r.W; sp = o1.b.specular * o1.ls.irradiance * o1.r.W; }
+        { if (k == 1) o1 = candidates(px, s, v, rng); else known = !reuse(px, s, v, depth, rng, o1); l = o1.ls.dir; dist = o1.ls.dist * 0.999; d = o1.b.diffuse * o1.ls.irradiance * o1.r.W; sp = o1.b.specular * o1.ls.irradiance * o1.r.W; }
         if (max3(d + sp) <= 0) continue;
-        if (!known && traceShadow(s.translucency > 0 && dot(l, s.geoNormal) < 0 ? offsetRay(s.position, -s.geoNormal) : o, l, dist, rng.white())) { if (k > 0) o1.r.W = o1.wSum = o1.target = 0; continue; }
+        if (!known && traceShadow(s.translucency > 0 && dot(l, s.geoNormal) < 0 ? offsetRay(s.position, -s.geoNormal) : o, l, dist, rng.white(), RAYMASK_SHADOW | RAYMASK_FINE)) { o1.r.W = o1.wSum = o1.target = 0; continue; }
         if (k == 1 && !few) continue; diffuse += d; specular += sp;
     }
     if (g_frame.lightCount > 0) { RWTexture2D<uint4> outR = ResourceDescriptorHeap[g.reservoir]; outR[px] = packReservoir(o1.r); }

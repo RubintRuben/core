@@ -93,7 +93,7 @@ struct Camera2D { // the position of the entity is the middle of the picture
 };
 struct FogVolume { i32 shape = 0; /* Box, Sphere */ f32 density = .3f; float3 color{1, 1, 1}; f32 softness = .4f, noise = .6f, noiseScale = 1.5f; float3 wind{.2f, .05f, 0}; f32 emissive = 0; }; // local mist; the Transform scale is its size
 struct PostProcess {
-    bool autoExposure = true; f32 exposureCompensation = 0 /* stops */, minEv = -4, maxEv = 16, manualEv = 14, adaptationSpeed = 2;
+    bool autoExposure = true; f32 exposureCompensation = 0 /* stops */, minEv = -4, maxEv = 16, manualEv = 14, adaptationSpeed = 2, localExposure = .3f;
     i32 tonemapper = 0; /* AgX, ACES, Neutral, None */ f32 punch = 0.6f, bloom = 0.04f, vignette = 0.15f, grain = 0, chromaticAberration = 0, lensDistortion = 0, lensRim = 0, lensBlur = 0, videoNoise = 0, saturation = 1, contrast = 1, temperature = 0, sharpness = 0.2f; f32 aperture = 0, focusDistance = 0, motionBlur = 0;
 };
 } // namespace core

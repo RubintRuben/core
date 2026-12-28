@@ -14,15 +14,15 @@ ConstantBuffer<Push> g : register(b0);
             float eta = s.frontFace ? 1 / s.ior : s.ior, F = fresnelDielectric(nv, eta); float3 r = refract(d, s.normal, eta);
             if (rng.white() < F || dot(r, r) < 0.5) { d = reflect(d, s.normal); o = offsetRay(s.position, s.geoNormal); } else { d = normalize(r); T *= s.baseColor; o = offsetRay(s.position, -s.geoNormal); inside = s.frontFace; } continue;
         }
-        float3 op = offsetRay(s.position, s.geoNormal);
-        if (sunEnabled()) { float3 l = sunDirectionSample(float2(rng.white(), rng.white())); BrdfEval e = evalBrdf(s, v, l); float3 f = e.diffuse * s.diffuseAlbedo() + e.specular; if (max3(f) > 0 && !traceShadow(op, l, FLT_BIG, rng.white())) L += T * f * g_frame.sunColor.rgb; }
-        if (g_frame.lightCount > 0) { LightPick k = pickLight(rng); pickTriangle(k, rng); LightSample ls = sampleLight(k.L, k.prim, s.position, float2(rng.white(), rng.white())); BrdfEval e = evalBrdf(s, v, ls.dir, k.L.type == LIGHT_MESH); float3 f = (e.diffuse * s.diffuseAlbedo() + e.specular) * ls.irradiance * k.invPdf; if (max3(f) > 0 && !traceShadow(op, ls.dir, ls.dist * 0.999, rng.white())) L += T * f; }
+        if (s.translucency < 0) s.translucency = (s.flags & SURF_LOOSE) ? 0.6 : 0; const float3 op = offsetRay(s.position, s.geoNormal), back = offsetRay(s.position, -s.geoNormal); bool through = false; // cloth and leaves: what shines on the other side comes through
+        if (sunEnabled()) { float3 l = sunDirectionSample(float2(rng.white(), rng.white())); BrdfEval e = evalBrdf(s, v, l); float3 f = e.diffuse * s.diffuseAlbedo() + e.specular; if (max3(f) > 0 && !traceShadow(dot(l, s.geoNormal) < 0 ? back : op, l, FLT_BIG, rng.white(), RAYMASK_SHADOW | RAYMASK_FINE)) L += T * f * g_frame.sunColor.rgb; }
+        if (g_frame.lightCount > 0) { LightPick k = pickLight(rng); pickTriangle(k, rng); LightSample ls = sampleLight(k.L, k.prim, s.position, float2(rng.white(), rng.white())); BrdfEval e = evalBrdf(s, v, ls.dir, k.L.type == LIGHT_MESH); float3 f = (e.diffuse * s.diffuseAlbedo() + e.specular) * ls.irradiance * k.invPdf; if (max3(f) > 0 && !traceShadow(dot(ls.dir, s.geoNormal) < 0 ? back : op, ls.dir, ls.dist * 0.999, rng.white(), RAYMASK_SHADOW | RAYMASK_FINE)) L += T * f; }
         float ps = specularProbability(s, nv), pc = 0.3 * s.clearcoat, Fc = fresnel(0.04, nv).x * s.clearcoat;
         if (rng.white() < pc) { T *= Fc / pc; d = reflect(d, s.normal); specularPath = false; smooth = true; }
         else { T *= (1 - Fc) / (1 - pc);
             if (rng.white() < ps) { float3 l, w; float pdf; if (!sampleSpecular(s, v, float2(rng.white(), rng.white()), l, w, pdf)) break; T *= w / ps; d = l; specularPath = false; smooth = s.roughness < LIGHT_RAY_ROUGHNESS; }
-            else { d = toWorld(cosineSample(float2(rng.white(), rng.white())), s.normal); if (dot(d, s.geoNormal) <= 0) break; T *= s.diffuseAlbedo() * (1 - luminance(specularAlbedo(s.f0(), nv, s.roughness))) / (1 - ps); specularPath = false; smooth = false; } }
-        o = op; if (b > 2) { float q = clamp(max3(T), 0.05, 0.95); if (rng.white() > q) break; T /= q; }
+            else { d = toWorld(cosineSample(float2(rng.white(), rng.white())), s.normal); if (dot(d, s.geoNormal) <= 0) break; T *= s.diffuseAlbedo() * (1 - luminance(specularAlbedo(s.f0(), nv, s.roughness))) / (1 - ps); specularPath = false; smooth = false; const float pb = s.translucency / (1 + s.translucency); if (pb > 0) { through = rng.white() < pb; T *= through ? s.translucency * float3(1.25, 1.15, 0.4) / pb : 1 / (1 - pb); if (through) d = reflect(d, s.geoNormal); } } }
+        o = through ? back : op; if (b > 2) { float q = clamp(max3(T), 0.05, 0.95); if (rng.white() > q) break; T /= q; }
     }
     RWTexture2D<float4> acc = ResourceDescriptorHeap[g.accum]; RWTexture2D<float4> out4 = ResourceDescriptorHeap[g.output]; float4 a = g.sampleIndex == 0 ? 0 : acc[px]; a += float4(finite3(L), 1); acc[px] = a; out4[px] = float4(a.rgb / a.w * g_frame.exposure, 1);
 }

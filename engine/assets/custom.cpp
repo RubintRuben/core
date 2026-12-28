@@ -3,7 +3,7 @@
 #include "base/file.h"
 
 namespace core::custom {
-static struct { vector<std::unique_ptr<Shader>> list; string dir; bool packaged = false, dirty = false; } s;
+static struct { vector<std::unique_ptr<Shader>> list; string dir; f64 added = -9; bool packaged = false, dirty = false; } s;
 static const char* kTypes[] = {"float", "float2", "float3", "float4", "color", "int", "texture", "normalmap", "datamap"}; static const u32 kSize[] = {1, 2, 3, 4, 3, 1, 1, 1, 1};
 const vector<std::unique_ptr<Shader>>& all() { return s.list; }
 const Shader* byId(u32 id) { for (auto& h : s.list) if (h->id == id) return h.get(); return nullptr; }
@@ -38,14 +38,14 @@ static void check(Shader& h) { // on its own first, so that a mistake never reac
 }
 Shader* get(string_view path) {
     for (auto& h : s.list) if (h->path == path) return h.get(); auto h = std::make_unique<Shader>(); h->path = path; h->id = u32(s.list.size()) + 1; h->file = fs::absolute(path.rfind("core:", 0) == 0 ? rhi::shaderDir() + "/materials/" + string(path.substr(5)) + ".hlsl" : assets::sourcePath(path));
-    if (s.packaged) h->error = "not part of this build: " + h->path; else { parse(*h); check(*h); } if (!h->error.empty()) CORE_ERROR("shader %s: %s", h->path.c_str(), h->error.c_str()); s.dirty = true; s.list.push_back(std::move(h)); return s.list.back().get();
+    if (s.packaged) h->error = "not part of this build: " + h->path; else { parse(*h); check(*h); } if (!h->error.empty()) CORE_ERROR("shader %s: %s", h->path.c_str(), h->error.c_str()); s.dirty = true; s.added = timeSeconds(); s.list.push_back(std::move(h)); return s.list.back().get();
 }
 static Json param(const Param& p) { Json j = Json::object(); j.set("name", p.name).set("type", kTypes[int(p.type)]).set("default", p.def); if (p.lo > -1e29f) j.set("min", p.lo).set("max", p.hi); if (!p.tip.empty()) j.set("tip", p.tip); return j; }
 Json describe(const Shader& h) { Json a = Json::array(); for (auto& p : h.params) a.push(param(p)); Json j = Json::object(); j.set("name", h.path).set("about", h.about).set("surface", h.surface).set("alpha", h.alpha).set("vertex", h.vertex); if (!h.error.empty()) j.set("error", h.error); return j.set("params", a); }
 u32 pending() { return (s.dirty && !s.packaged ? 1 : 0) + rhi::shadersCompiling(); }
-bool update(bool look) {
+bool update(bool look, bool loading) {
     if (s.packaged) return false; bool changed = false; if (look) for (auto& h : s.list) if (u64 t = fs::modifiedTime(h->file); t && t != h->time) { parse(*h); check(*h); if (h->error.empty()) CORE_INFO("shader %s changed", h->path.c_str()); else CORE_ERROR("shader %s: %s", h->path.c_str(), h->error.c_str()); h->time = t; s.dirty = changed = true; }
-    if (!s.dirty || rhi::shadersCompiling()) return changed; s.dirty = false; vector<const Shader*> good; string o; for (auto& h : s.list) if (h->error.empty()) { good.push_back(h.get()); o += body(*h); }
+    if (!s.dirty || rhi::shadersCompiling() || (loading && timeSeconds() - s.added < 1.5)) return changed; /* a scene that loads brings its shaders one after the other: build them together */ s.dirty = false; vector<const Shader*> good; string o; for (auto& h : s.list) if (h->error.empty()) { good.push_back(h.get()); o += body(*h); }
     string f = s.dir + "/custom.hlsl", old, text = format("#define CORE_CUSTOM %zu\n", good.size()) + o + dispatch(good); if (!fs::readText(f, old) || old != text) fs::writeText(f, text); rhi::setProjectShaders(good.empty() ? "" : f); rhi::reloadChangedShaders(); return changed;
 }
 void init(const string& dir, const Json* pack) {

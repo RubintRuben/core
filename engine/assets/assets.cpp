@@ -18,7 +18,7 @@ struct Manager {
     hash_map<TextureAsset*, Live> live; Config cfg; Json manifest; hash_map<string, std::unique_ptr<ModelAsset>> models; hash_map<string, std::unique_ptr<TextureAsset>> textures; hash_map<string, std::unique_ptr<MaterialAsset>> materials; f64 now = 0; std::atomic<u32> textureLimit{0}; bool binding = false; vector<std::unique_ptr<MaterialAsset>> embedded;
     std::mutex mutex; vector<ModelResult> doneModels; vector<TextureResult> doneTextures; std::atomic<u32> inFlight{0}; string importing; f64 importStart = 0; vector<ModelAsset*> changed; std::shared_mutex heavyMutex; std::mutex cookMutex[16]; // small files import side by side, big ones alone so that memory stays bounded
 } m;
-constexpr u32 kImportVersion = 19, kBuiltinVersion = 6; // the second for core: models
+constexpr u32 kImportVersion = 21, kBuiltinVersion = 8; // the second for core: models
 
 string cookedModelPath(const string& path) {
     if (m.cfg.packaged) { const string& h = m.manifest["models"][path].str(); return h.empty() ? "" : fs::join(m.cfg.cacheDir, h + ".cmodel"); }
@@ -160,7 +160,7 @@ void pump() {
     vector<ModelResult> dm; vector<TextureResult> dt; { std::lock_guard l(m.mutex);
         for (size_t i = 0; i < m.doneModels.size();) if (!m.doneModels[i].ok || rhi::uploadDone(m.doneModels[i].ticket)) { dm.push_back(std::move(m.doneModels[i])); m.doneModels.erase(m.doneModels.begin() + i); } else i++;
         for (size_t i = 0; i < m.doneTextures.size();) if (!m.doneTextures[i].ok || rhi::uploadDone(m.doneTextures[i].ticket)) { dt.push_back(std::move(m.doneTextures[i])); m.doneTextures.erase(m.doneTextures.begin() + i); } else i++; }
-    custom::update(false); for (auto& r : dm) { publish(r); m.inFlight--; } for (auto& r : dt) { publish(r); m.inFlight--; }
+    custom::update(false, m.inFlight > 0); for (auto& r : dm) { publish(r); m.inFlight--; } for (auto& r : dt) { publish(r); m.inFlight--; }
 }
 u32 pending() { return m.inFlight + custom::pending(); }
 string importing() { std::lock_guard l(m.mutex); return m.inFlight && timeSeconds() - m.importStart < 20 ? m.importing : string(); }

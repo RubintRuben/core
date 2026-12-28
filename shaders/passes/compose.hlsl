@@ -1,7 +1,7 @@
 // Remodulates lighting, adds emission, sky and fog. Also writes the guide buffers for DLSS Ray Reconstruction.
 #include "include/brdf.hlsl"
 #include "include/sky.hlsl"
-struct Push { uint albedo, normal, material, emissive, depth, diffuse, specular, output; uint guideDiffuse, guideSpecular, guideNormal, debugView; uint guideHit, filterGuide, glass, gatherD, gatherS; };
+struct Push { uint albedo, normal, material, emissive, depth, diffuse, specular, output; uint guideDiffuse, guideSpecular, guideNormal, debugView; uint guideHit, filterGuide, glass, gatherD, gatherS, sun; };
 ConstantBuffer<Push> g : register(b0);
 [numthreads(8, 8, 1)] void main(uint2 px : SV_DispatchThreadID) {
     if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return;
@@ -18,6 +18,10 @@ ConstantBuffer<Push> g : register(b0);
         }
         if (g.gatherD != NO_INDEX) { // what the probes saw; surfaces smoother than 0.45 have reflections of their own
             Texture2D<float4> gD = ResourceDescriptorHeap[g.gatherD], gS = ResourceDescriptorHeap[g.gatherS]; dl += gD[px].rgb / g_frame.exposure * saturate(1 - luminance(sa)) * (1 - 0.04 * m.z); if (g.gatherS != NO_INDEX && m.y <= 0) sl += gS[px].rgb / g_frame.exposure * smoothstep(0.35, 0.45, m.x) * (1 - 0.04 * m.z);
+        }
+        { // the sun, for exactly this point: only its shadow went through a filter
+            Texture2D<float2> sT = ResourceDescriptorHeap[g.sun]; const float lit = sT[px].x; if (lit > 0 && max3(g_frame.sunColor.rgb) > 0) { Surface s; s.position = 0; s.normal = N; s.geoNormal = octDecode(nT[px].zw); s.baseColor = base; s.metallic = a.a; s.roughness = max(m.x, 0.02); s.transmission = m.y; s.clearcoat = m.z; s.clearcoatRoughness = 0.05; s.ior = ior; s.translucency = leaf; s.emissive = 0; s.alpha = 1; s.attenuation = 0; s.flags = 0; s.frontFace = true;
+                const BrdfEval b = evalBrdf(s, -dir, g_frame.sunDirection.xyz); dl += b.diffuse * g_frame.sunColor.rgb * lit; sl += min(b.specular * g_frame.sunColor.rgb, 500) * lit / sa; }
         }
         c = eT[px] + dl * da + sl * sa;
         switch (g.debugView) { case 1: c = base / g_frame.exposure; break; case 2: c = (N * 0.5 + 0.5) / g_frame.exposure; break; case 3: c = rough / g_frame.exposure; break; case 4: c = a.a / g_frame.exposure; break; case 5: c = dl; break; case 6: c = sl * sa; break; case 7: c = frac(depth) / g_frame.exposure; break; default: { bool covered = false; if (g.glass != NO_INDEX) { Texture2D<uint> t = ResourceDescriptorHeap[g.glass]; covered = t[px] != 0; } if (!covered) c = applyFog(c, dir, depth * length(ray)); } } // the pass for water and glass adds the fog in front of them

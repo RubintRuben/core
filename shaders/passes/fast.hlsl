@@ -16,13 +16,14 @@ float ign(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.
 
 // What of the sun arrives
 [numthreads(8, 8, 1)] void occlusion(uint2 px : SV_DispatchThreadID) {
-    if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return; Texture2D<float> dT = ResourceDescriptorHeap[g.depth]; RWTexture2D<float4> o = ResourceDescriptorHeap[g.outA]; const float depth = dT[px]; if (depth <= 0) { o[px] = 1; return; }
+    if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return; Texture2D<float> dT = ResourceDescriptorHeap[g.depth]; RWTexture2D<float2> o = ResourceDescriptorHeap[g.outA]; const float depth = dT[px]; if (depth <= 0) { o[px] = float2(1, -1); return; }
     Texture2D<float4> nT = ResourceDescriptorHeap[g.normal], mT = ResourceDescriptorHeap[g.material]; const float3 gn = octDecode(nT[px].zw); const float side = dot(gn, g_frame.sunDirection.xyz); float ior, leaf; const float4 m = mT[px]; unpackIor(m.w, m.y, ior, leaf);
-    o[px] = sunEnabled() && (side > 0 || leaf > 0) ? sunShadow(worldFromDepth(px, depth), side > 0 ? gn : -gn, ign(float2(px) + 5.588238 * (g_frame.frameIndex & 63))) : 0;
-}
-float soften(uint2 px, float depth) { // the pattern of the occlusion pass repeats every 4x4 pixels: their mean has no noise
-    Texture2D<float4> t = ResourceDescriptorHeap[g.occlusion]; Texture2D<float> dT = ResourceDescriptorHeap[g.depth]; float sum = t[px].g, w = 1; const int2 last = int2(g_frame.renderW, g_frame.renderH) - 1;
-    for (int y = -2; y < 2; y++) for (int x = -2; x < 2; x++) { if (!x && !y) continue; const int2 q = clamp(int2(px) + int2(x, y), 0, last); const float k = saturate(1 - abs(dT[q] - depth) / (depth * 0.025)); sum += t[q].g * k; w += k; } return sum / w;
+    if (!sunEnabled() || (side <= 0 && leaf <= 0)) { o[px] = float2(0, -1); return; } const float turn = ign(float2(px) + 5.588238 * (g_frame.frameIndex & 63)); const float3 p = worldFromDepth(px, depth), l = g_frame.sunDirection.xyz, n = side > 0 ? gn : -gn;
+    { // what is smaller than a texel of the shadow maps, like blades of grass: a short way through the picture
+        const float2 size = float2(g_frame.renderW, g_frame.renderH); const float reach = min(0.12 + 0.05 * depth, 0.8), pixel = depth * g_frame.pixelSpread; const float3 from = p + n * (0.002 + pixel); const uint N = 12; float a = 0;
+        for (uint i = 0; i < N; i++) { const float b = reach * pow((i + turn) / N, 1.5) + pixel; const float4 q = mul(g_frame.worldToClipNoJitter, float4(from + l * b, 1)); const float2 t = float2(q.x / q.w * 0.5 + 0.5, 0.5 - q.y / q.w * 0.5) * size; if (q.w <= 0 || any(t < 0) || any(t >= size)) break; const int2 at = int2(t); if (all(at == int2(px))) continue; const float z = dT[at]; if (z > 0 && q.w > z + 0.003 + pixel && q.w < z + 0.02 + (b - a) + pixel * 2) { o[px] = float2(0, b); return; } a = b; }
+    }
+    float far; const float lit = sunShadow(p, n, turn, far); o[px] = float2(lit, lit < 1 ? far : 0);
 }
 void lamps(uint2 px, Surface s, float3 v, float turn, inout float3 diffuse, inout float3 specular) {
     if (g_frame.lightCount == 0) return; Rng rng = makeRng(px, g_frame.frameIndex, 11); const bool all = g_frame.lightCount <= 12 && g_frame.meshLightCount == 0;
@@ -61,8 +62,7 @@ Surface loadSurface(uint2 px, float depth) {
 }
 [numthreads(8, 8, 1)] void shade(uint2 px : SV_DispatchThreadID) {
     if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return; Texture2D<float> dT = ResourceDescriptorHeap[g.depth]; RWTexture2D<float4> oD = ResourceDescriptorHeap[g.outA], oS = ResourceDescriptorHeap[g.outB]; const float depth = dT[px]; if (depth <= 0) { oD[px] = 0; oS[px] = 0; return; }
-    const Surface s = loadSurface(px, depth); const float3 v = normalize(g_frame.cameraPos.xyz - s.position); const float nv = max(dot(s.normal, v), 1e-3), turn = ign(float2(px) + 5.588238 * (g_frame.frameIndex & 63)); float3 diffuse = 0, specular = 0; const float sun = soften(px, depth); const float3 specA = max(specularAlbedo(s.f0(), nv, s.roughness), 0.02);
-    if (sunEnabled() && sun > 0) { const BrdfEval b = evalBrdf(s, v, g_frame.sunDirection.xyz); diffuse += b.diffuse * g_frame.sunColor.rgb * sun; specular += b.specular * g_frame.sunColor.rgb * sun; }
+    const Surface s = loadSurface(px, depth); const float3 v = normalize(g_frame.cameraPos.xyz - s.position); const float nv = max(dot(s.normal, v), 1e-3), turn = ign(float2(px) + 5.588238 * (g_frame.frameIndex & 63)); float3 diffuse = 0, specular = 0; const float3 specA = max(specularAlbedo(s.f0(), nv, s.roughness), 0.02);
     lamps(px, s, v, turn, diffuse, specular);
     { // reflections: the picture itself, then the sky and what hides it. The probes add the light of the surroundings on matt surfaces (passes/gather.hlsl, compose.hlsl)
         Texture2D<float4> gD = ResourceDescriptorHeap[g.gatherD], gS = ResourceDescriptorHeap[g.gatherS]; const float3 solid = gD[px].rgb / g_frame.exposure * 0.45; float3 L = gS[px].rgb / g_frame.exposure; const float sharp = 1 - smoothstep(0.25, 0.45, s.roughness); const float3 r = reflect(-v, s.normal);
