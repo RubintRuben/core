@@ -1,5 +1,9 @@
 # Changes
 
+## 0.2.1
+
+- Updates are smaller: a new C++ runtime no longer loads the whole setup
+
 ## 0.2.0
 
 - Lighting without ray tracing (`lighting=Fast`): shadow maps, ambient occlusion and reflections from the picture, about twice as fast. Players choose it in the settings, and a finished game picks what suits the graphics card at its first start

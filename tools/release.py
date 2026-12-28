@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / 'dist').resolve()
-BIG = ('bin/nvngx', 'bin/amd_', 'bin/dxcompiler', 'bin/dxil', 'bin/D3D12/', 'bin/msvcp', 'bin/vcruntime', 'third_party/ninja/')
+BIG = ('bin/nvngx', 'bin/amd_', 'bin/dxcompiler', 'bin/dxil', 'bin/D3D12/')  # when one of these changes the update button loads the whole setup
 version = re.search(r'kEngineVersionString = "([\d.]+)"', (ROOT / 'engine/base/base.h').read_text('utf8')).group(1)
 OUT.mkdir(parents=True, exist_ok=True)
 
