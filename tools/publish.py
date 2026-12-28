@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REPO = Path(os.environ.get('CORE_REPOSITORY', Path.home() / 'Documents/GitHub/core'))
-WHAT = ['.github', '.gitignore', 'CHANGELOG.md', 'CLAUDE.md', 'CMakeLists.txt', 'README.md', 'cmake', 'core.cmd', 'docs', 'editor', 'engine', 'runtime', 'samples', 'shaders', 'tests', 'tools']
+WHAT = ['.github', '.gitignore', 'CHANGELOG.md', 'CLAUDE.md', 'CMakeLists.txt', 'README.md', 'cmake', 'core.cmd', 'docs', 'editor', 'engine', 'runtime', 'samples', 'shaders', 'templates', 'tests', 'tools']
 SKIP = {'.core', '__pycache__', 'build', 'shots'}
 
 

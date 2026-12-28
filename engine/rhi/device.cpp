@@ -288,14 +288,30 @@ static void submit() {
     ID3D12CommandList* l = g.list.Get(); g.queue->ExecuteCommandLists(1, &l);
 }
 void submitAndWait() { submit(); waitIdle(); openList(g.frames[frameSlot()]); }
+// A picture that is ready between two refreshes of the screen waits for the next one. At 100 fps on a 144 Hz screen some stay for one refresh and some for two, and every movement trembles.
+// So with v-sync all of them stay equally long: as short as this computer can hold
+static bool ownPace() { const auto& p = g.pace; return p.period && p.nominal && p.period > p.nominal * 1.15; }
+f64 paceSeconds() { const auto& p = g.pace; return g.vsync && p.period && !ownPace() ? p.period * p.interval : 0; }
+static void keepPace(u32 refreshes, u32 pictures) {
+    auto& p = g.pace; const f64 now = timeSeconds(); static f64 last = now; const f32 dt = f32(min(now - last, .1)); last = now; if (!g.vsync || ownPace()) { p.interval = 1; p.late = 0; return; } if (now - p.changed < .15) return; // what was on its way still has the old pace
+    p.late += (saturate(f32(refreshes) / f32(pictures) - f32(p.interval)) - p.late) * (1 - std::pow(.94f, f32(pictures))); p.slow = max(g.gpuMs, p.slow - dt * 2); if (p.late > .25f && p.interval < 4) { if (now - p.calm < 3) p.retry = min(p.retry * 2, 60.); p.interval++; p.late = 0; p.slow = g.gpuMs; p.changed = now; p.calm = now; return; }
+    if (p.interval == 1 || p.slow > f32((p.interval - 1) * p.period * 930)) { p.calm = max(p.calm, now - p.retry * .5); if (p.interval > 1 && p.slow > f32((p.interval - 1) * p.period * 1000)) p.retry = 2; } else if (now - p.calm > p.retry) { p.interval--; p.late = 0; p.changed = p.calm = now; }
+}
+// When did the pictures really appear? Windows tells the number of the screen refresh at which each of them was shown
+static f32 s_gameStep = 0; void setGameStep(f32 s) { s_gameStep = s; } f32 unevenMs() { return g.pace.uneven; }
+static void measurePace() {
+    auto& p = g.pace; UINT id = 0; if (FAILED(g.swap->GetLastPresentCount(&id))) return; p.step[id % 64] = s_gameStep; DXGI_FRAME_STATISTICS s; if (FAILED(g.swap->GetFrameStatistics(&s)) || !s.SyncQPCTime.QuadPart) { p.count = 0; return; }
+    static LARGE_INTEGER f = [] { LARGE_INTEGER q; QueryPerformanceFrequency(&q); return q; }(); if (p.time && s.SyncRefreshCount > p.at && s.SyncRefreshCount - p.at < 1000) { const f64 one = f64(s.SyncQPCTime.QuadPart - p.time) / f.QuadPart / (s.SyncRefreshCount - p.at); if (one > .001 && one < .05) p.period = p.period ? p.period + (one - p.period) * .02 : one; } p.time = s.SyncQPCTime.QuadPart; p.at = s.SyncRefreshCount;
+    if (const u32 n = p.count ? s.PresentCount - p.count : 0; n > 0 && n < 60 && p.period) { /* Windows does not tell about every single one */ const u32 r = s.PresentRefreshCount - p.refresh; keepPace(r, n); f32 step = 0; for (u32 i = 0; i < n; i++) step += p.step[(s.PresentCount - i) % 64]; const f32 shown = f32(r * p.period); if (shown < .2f * n) p.uneven += (std::fabs(shown - step) / n * 1000 - p.uneven) * .05f; if (static FILE* log = [] { const char* v = getenv("CORE_PACE"); return v ? fopen(v, "w") : nullptr; }()) fprintf(log, "%u,%.3f,%.3f,%.3f\n", n, shown * 1000, step * 1000, p.period * 1000), fflush(log); } if (s.PresentCount != p.count) p.count = s.PresentCount, p.refresh = s.PresentRefreshCount;
+}
 void endFrame() {
     Frame& f = g.frames[frameSlot()];
     if (Texture* b = backbuffer()) g.cmd.transition(*b, D3D12_RESOURCE_STATE_PRESENT);
     g.cmd.flush();
     if (f.queryCount) g.list->ResolveQueryData(f.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, f.queryCount, f.queryReadback.res.Get(), 0);
     submit();
-    if (g.swap) { HRESULT hr = g.swap->Present(g.vsync ? 1 : 0, !g.vsync && g.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0); if (FAILED(hr)) check(hr, "Present"); }
-    g.queue->Signal(g.fence.Get(), ++g.fenceValue); f.fence = g.fenceValue; g.inFrame = false;
+    if (g.swap) { g.waited = false; HRESULT hr = g.swap->Present(g.vsync ? g.pace.interval : 0, !g.vsync && g.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0); if (FAILED(hr)) check(hr, "Present"); }
+    g.queue->Signal(g.fence.Get(), ++g.fenceValue); f.fence = g.fenceValue; g.inFrame = false; if (g.swap) measurePace();
 }
 UploadSlice allocUpload(u64 size, u64 align) {
     Frame& f = g.frames[frameSlot()];
@@ -321,7 +337,7 @@ void attachSwapchain(void* hwnd, u32 w, u32 h) {
     DXGI_SWAP_CHAIN_DESC1 d{}; d.Width = w; d.Height = h; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.SampleDesc.Count = 1; d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; d.BufferCount = g.backCount; d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD; d.Flags = swapFlags();
     ComPtr<IDXGISwapChain1> s; check(g.factory->CreateSwapChainForHwnd(g.queue.Get(), HWND(hwnd), &d, nullptr, nullptr, &s), "CreateSwapChainForHwnd");
     check(s.As(&g.swap), "IDXGISwapChain4"); g.factory->MakeWindowAssociation(HWND(hwnd), DXGI_MWA_NO_ALT_ENTER);
-    g.swap->SetMaximumFrameLatency(2); /* with 1 the graphics card waits for the screen after every frame: 9 ms of work gave 71 instead of 105 fps at 143 Hz */ g.swapWait = g.swap->GetFrameLatencyWaitableObject();
+    g.swap->SetMaximumFrameLatency(2); /* with 1 the graphics card waits for the screen after every frame: 9 ms of work gave 71 instead of 105 fps at 143 Hz */ g.swapWait = g.swap->GetFrameLatencyWaitableObject(); { MONITORINFOEXW m; m.cbSize = sizeof m; DEVMODEW v{}; v.dmSize = sizeof v; if (GetMonitorInfoW(MonitorFromWindow(HWND(hwnd), MONITOR_DEFAULTTONEAREST), &m) && EnumDisplaySettingsW(m.szDevice, ENUM_CURRENT_SETTINGS, &v) && v.dmDisplayFrequency > 1) g.pace.nominal = 1. / v.dmDisplayFrequency; }
     acquireBackbuffers();
 }
 void resizeSwapchain(u32 w, u32 h) {
@@ -332,7 +348,7 @@ void resizeSwapchain(u32 w, u32 h) {
 Texture* backbuffer() { return g.swap ? &g.back[g.swap->GetCurrentBackBufferIndex()] : nullptr; }
 void setVsync(bool on) { g.vsync = on; }
 bool vsync() { return g.vsync; }
-void waitForSwapchain() { if (g.swapWait) WaitForSingleObjectEx(g.swapWait, 200, TRUE); }
+void waitForSwapchain() { if (g.swapWait && !g.waited) WaitForSingleObjectEx(g.swapWait, 200, TRUE), g.waited = true; }
 
 const vector<TimerResult>& gpuTimers() { return g.timers; }
 void resetGpuTimers() { for (auto& t : g.timers) t.best = 1e9f; g.gpuBest = 1e9f; } f32 gpuFrameBestMs() { return g.gpuBest; }

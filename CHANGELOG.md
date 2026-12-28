@@ -1,5 +1,19 @@
 # Changes
 
+## 0.3.0
+
+- Scale tool: a box with handles. A side moves alone and the opposite side stays where it is, a corner keeps the proportions. Alt scales from the middle, Shift the whole thing, Ctrl in steps
+- Project window: smaller, with pictures, search, rename, copy, delete (to the recycle bin) and templates: starter, first person, 2D platformer, empty
+- Building shows what it is doing, can be cancelled, and takes a few seconds from the second time on. The result tells what takes the space. Finished games are about half as big: compressed textures, models and sounds, and only the libraries the game uses
+- Finished games contain everything they need, also sounds and pictures whose names are put together in the code
+- Loading a project shows its progress, and a finished game starts faster
+- Even movement with v-sync on screens with 100 Hz and more: every picture stays equally long
+- No more black patches on tree trunks, no sunlit fog inside closed rooms, far less flicker in dark places
+- Ray traced light uses its rays where they are needed (rays=Adaptive): 10 to 15 percent less work for the graphics card, and fog costs a third less
+- Colliders follow doors and lifts that code or animations move
+- Editor: group, align, drop to the ground, nudge with the arrow keys, hide and show, Shift + move makes a copy, all keys with F1, and unsaved work comes back after a crash
+- Saved settings of players keep only what they chose, so that new versions can bring better defaults
+
 ## 0.2.1
 
 - Updates are smaller: a new C++ runtime no longer loads the whole setup

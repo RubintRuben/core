@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <windows.h>
 #include <shlobj.h>
+#include <compressapi.h>
 #include <shellapi.h>
 
 namespace core::fs {
@@ -33,8 +34,8 @@ bool copyFile(string_view a, string_view b) { std::error_code e; createDirectori
 bool moveFile(string_view a, string_view b) { return MoveFileExW(P(a).c_str(), P(b).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) != 0; }
 bool recycle(string_view p) {
     std::wstring w = P(p).make_preferred().native(); w.push_back(0);
-    SHFILEOPSTRUCTW op{}; op.wFunc = FO_DELETE; op.pFrom = w.c_str(); op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
-    return SHFileOperationW(&op) == 0;
+    SHFILEOPSTRUCTW op{}; op.wFunc = FO_DELETE; op.pFrom = w.c_str(); op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING /* Windows asks when it does not fit into the bin */ | FOF_NOERRORUI | (isDirectory(p) ? 0 : FOF_SILENT);
+    return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
 }
 static HANDLE openRead(string_view p) { return CreateFileW(P(p).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr); }
 template <class C> static bool readAll(string_view p, C& out) {
@@ -46,8 +47,19 @@ template <class C> static bool readAll(string_view p, C& out) {
     CloseHandle(h);
     return at == out.size();
 }
-bool readFile(string_view p, vector<u8>& out) { return readAll(p, out); }
-bool readText(string_view p, string& out) { return readAll(p, out); }
+// Finished games keep their data in a form that Windows can unpack by itself (LZMS): 12 bytes of header, then the data
+static constexpr u32 kPacked = 0x4B415043; // CPAK
+vector<u8> pack(span<const u8> d) {
+    vector<u8> o(12 + d.size() + 65536); COMPRESSOR_HANDLE h = nullptr; SIZE_T n = 0; const bool ok = CreateCompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &h) && Compress(h, d.data(), d.size(), o.data() + 12, o.size() - 12, &n); if (h) CloseCompressor(h); if (!ok || n + 12 >= d.size()) return {d.begin(), d.end()};
+    const u64 size = d.size(); memcpy(o.data(), &kPacked, 4); memcpy(o.data() + 4, &size, 8); o.resize(12 + n); return o;
+}
+static bool packedSize(const void* p, size_t n, u64& size) { u32 m; if (n < 12) return false; memcpy(&m, p, 4); memcpy(&size, static_cast<const u8*>(p) + 4, 8); return m == kPacked; }
+template <class C> static bool unpackAll(C& b) {
+    u64 size; if (!packedSize(b.data(), b.size(), size)) return true; if (size > 1ull << 34) return false; C o; o.resize(size_t(size)); DECOMPRESSOR_HANDLE h = nullptr; SIZE_T n = 0; const bool ok = CreateDecompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &h) && Decompress(h, b.data() + 12, b.size() - 12, o.data(), o.size(), &n) && n == size; if (h) CloseDecompressor(h); if (ok) b = std::move(o); return ok;
+}
+bool unpack(vector<u8>& b) { return unpackAll(b); }
+bool readFile(string_view p, vector<u8>& out) { return readAll(p, out) && unpackAll(out); }
+bool readText(string_view p, string& out) { return readAll(p, out) && unpackAll(out); }
 bool writeFile(string_view path, const void* data, size_t size) {
     createDirectories(parent(path));
     static std::atomic<u32> counter{0};

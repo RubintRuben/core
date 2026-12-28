@@ -19,5 +19,6 @@ template <class F> void parallelFor(u32 count, u32 grain, F&& fn) {
 // Runs on low priority background threads. Tasks may block and may use parallelFor.
 CORE_API void background(std::function<void()> task);
 CORE_API u32 backgroundPending();
+CORE_API void hurry(bool on); // background tasks may use every core: while a game or a project loads
 CORE_API void backgroundWait(); // blocks until every queued task finished
 } // namespace core::jobs

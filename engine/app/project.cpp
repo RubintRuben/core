@@ -1,54 +1,46 @@
 #include "app/project.h"
 #include "base/file.h"
 #include <windows.h>
+#include <algorithm>
+#include <filesystem>
+#include <functional>
 
 namespace core {
 string engineDir() { static string d = fs::parent(fs::executableDir()); return d; }
-string projectsDir() { static string d = fs::homeDir() + "/CoreProjects"; return d; }
+string projectsDir() { static string d = [] { wchar_t b[1024]; const DWORD n = GetEnvironmentVariableW(L"CORE_PROJECTS", b, 1024); return n && n < 1024 ? fs::normalize(narrow(b)) : fs::homeDir() + "/CoreProjects"; }(); return d; }
 string projectPath(string_view p, bool create) {
     string here = fs::absolute(p); if (p.empty() || p[0] == '.' || p.find_first_of("/\\:") != string_view::npos) return here; if (!create && fs::exists(here + "/project.json")) return here;
     string there = projectsDir() + "/" + string(p); return create || fs::exists(there + "/project.json") ? there : here;
 }
 bool loadProject(string_view dir, Project& p, string& error) {
     Project n; n.dir = fs::absolute(dir); Json j = Json::load(n.file(), &error); if (!j.isObject()) { error = "no valid project.json in " + n.dir + (error.empty() ? "" : ": " + error); return false; }
-    n.name = j["name"].str("Game"); n.startScene = j["startScene"].str(n.startScene); n.width = j["window"]["width"].u(1600); n.height = j["window"]["height"].u(900); n.fullscreen = j["window"]["fullscreen"].b(); n.vsync = j["window"]["vsync"].b(true); componentFromJson(renderSettingsType(), &n.render, j["render"]); if (j["input"].isObject()) n.input = j["input"]; for (auto& i : j["include"].items()) n.include.push_back(i.str()); p = std::move(n); return true;
+    n.name = j["name"].str("Game"); n.startScene = j["startScene"].str(n.startScene); n.width = j["window"]["width"].u(1600); n.height = j["window"]["height"].u(900); n.fullscreen = j["window"]["fullscreen"].b(); n.vsync = j["window"]["vsync"].b(true); componentFromJson(renderSettingsType(), &n.render, j["render"]); if (j["input"].isObject()) n.input = j["input"]; n.icon = j["icon"].str(); if (j["package"].isObject()) n.package = j["package"]; for (auto& i : j["include"].items()) n.include.push_back(i.str()); p = std::move(n); return true;
 }
 bool saveProject(const Project& p) {
     Json w = Json::object(); w.set("width", p.width).set("height", p.height).set("fullscreen", p.fullscreen).set("vsync", p.vsync); Json inc = Json::array(); for (auto& i : p.include) inc.push(i);
-    Json j = Json::object(); j.set("name", p.name).set("engine", kEngineVersionString).set("startScene", p.startScene).set("window", w).set("render", componentToJson(renderSettingsType(), &p.render)).set("include", inc); if (p.input.size()) j.set("input", p.input); return j.save(p.file());
+    Json j = Json::object(); j.set("name", p.name).set("engine", kEngineVersionString).set("startScene", p.startScene).set("window", w).set("render", componentToJson(renderSettingsType(), &p.render)).set("include", inc); if (!p.icon.empty()) j.set("icon", p.icon); if (p.package.size()) j.set("package", p.package); if (p.input.size()) j.set("input", p.input); return j.save(p.file());
 }
-static const char* kScene = R"({
-  "core": 1,
-  "settings": {},
-  "entities": [
-    {"id": 1, "name": "Environment", "components": {"Environment": {"sunAzimuth": 35, "sunElevation": 42}, "PostProcess": {}}},
-    {"id": 2, "name": "Camera", "position": [0, 1.7, 6], "rotation": [-6, 0, 0], "components": {"Camera": {"fov": 60}}},
-    {"id": 3, "name": "Ground", "scale": [60, 1, 60], "components": {"MeshRenderer": {"model": "core:plane", "materials": ["assets/materials/ground.mat"]}, "Collider": {"shape": "Box", "size": [1, 0.1, 1], "center": [0, -0.05, 0]}}},
-    {"id": 4, "name": "Cube", "position": [0, 0.5, 0], "rotation": [0, 30, 0], "components": {"MeshRenderer": {"model": "core:cube", "materials": ["assets/materials/orange.mat"]}, "RigidBody": {}, "Spinner": {"speed": 40}}},
-    {"id": 5, "name": "Sphere", "position": [1.6, 0.5, 0.4], "components": {"MeshRenderer": {"model": "core:sphere", "materials": ["assets/materials/metal.mat"]}, "RigidBody": {}}}
-  ]
+// ---- the folder with the projects ---------------------------------------------------------------------------------------
+string fileNameFor(string_view name) { string r; for (char c : name) r += u8(c) < 32 || strchr("<>:\"/\\|?*", c) ? '_' : c; while (!r.empty() && (r.back() == ' ' || r.back() == '.')) r.pop_back(); return r; }
+vector<Template> projectTemplates() { vector<Template> v; for (auto& e : fs::list(engineDir() + "/templates")) if (Json j = e.directory ? Json::load(e.path + "/template.json") : Json(); j.isObject()) v.push_back({e.name, j["title"].str(e.name), j["about"].str(), e.path, j["order"].i(99)}); std::stable_sort(v.begin(), v.end(), [](auto& x, auto& y) { return x.order < y.order; }); return v; }
+static bool copyTree(const string& from, const string& to, const std::function<bool(const string&)>& skip, const std::function<bool(const string&, f32)>& show, string& error) {
+    vector<fs::Entry> v; std::function<void(const string&)> walk = [&](const string& d) { for (auto& e : fs::list(d)) { if (skip(fs::relative(e.path, from))) continue; if (e.directory) { fs::createDirectories(to + "/" + fs::relative(e.path, from)); walk(e.path); } else v.push_back(e); } }; walk(from); u64 all = 1, done = 0; for (auto& e : v) all += e.size;
+    for (auto& e : v) { const string p = fs::relative(e.path, from); if (show && !show(p, f32(f64(done) / f64(all)))) { error = "cancelled"; return false; } if (!fs::copyFile(e.path, to + "/" + p)) { error = "cannot copy " + p; return false; } done += e.size; } return true;
 }
-)";
-static const char* kGame = R"(// Game code. Every .cpp file in src/ is compiled into Game.dll; the editor rebuilds and reloads it when a file changes.
-#include "core.h"
-using namespace core;
-
-// A component: plain fields (shown in the inspector, saved in scenes) plus optional start / update / fixedUpdate / onCollision / stop.
-struct Spinner {
-    float speed = 45; // degrees per second
-    void update(World& w, Entity e, float dt) {
-        Transform t = w.local(e);
-        t.rotation = axisAngle({0, 1, 0}, radians(speed) * dt) * t.rotation;
-        w.setLocal(e, t);
-    }
-};
-CORE_COMPONENT(Spinner, CORE_FIELD(speed, Range{-720, 720}, Tip{"degrees per second"}))
-)";
-bool createProject(string_view d, string_view name, string& error) {
-    string dir = fs::absolute(d); if (fs::exists(dir + "/project.json")) { error = "a project already exists in " + dir; return false; } if (!fs::list(dir).empty()) { error = dir + " is not empty"; return false; }
-    if (!fs::createDirectories(dir + "/assets/materials") || !fs::createDirectories(dir + "/scenes") || !fs::createDirectories(dir + "/src")) { error = "cannot create " + dir; return false; } Project p; p.dir = dir; p.name = name.empty() ? fs::fileName(dir) : string(name); bool ok = saveProject(p);
-    ok &= fs::writeText(dir + "/scenes/main.scene", kScene) && fs::writeText(dir + "/src/game.cpp", kGame) && fs::writeText(dir + "/.gitignore", ".core/\nbuild/\nshots/\n"); ok &= fs::writeText(dir + "/assets/materials/ground.mat", "{\n  \"baseColor\": [0.32, 0.32, 0.33, 1],\n  \"roughness\": 0.65\n}\n") && fs::writeText(dir + "/assets/materials/orange.mat", "{\n  \"baseColor\": [0.9, 0.25, 0.05, 1],\n  \"roughness\": 0.35\n}\n") && fs::writeText(dir + "/assets/materials/metal.mat", "{\n  \"baseColor\": [0.95, 0.93, 0.88, 1],\n  \"metallic\": 1,\n  \"roughness\": 0.08\n}\n");
+bool createProject(string_view d, string_view name, string& error, string_view style) {
+    string dir = fs::absolute(d); if (fs::exists(dir + "/project.json")) { error = "a project already exists in " + dir; return false; } if (!fs::list(dir).empty()) { error = dir + " is not empty"; return false; } const string from = engineDir() + "/templates/" + string(style.empty() ? "starter" : style); if (!fs::exists(from + "/project.json")) { error = "there is no template " + from; return false; }
+    if (!fs::createDirectories(dir + "/assets") || !fs::createDirectories(dir + "/scenes") || !fs::createDirectories(dir + "/src")) { error = "cannot create " + dir; return false; } if (!copyTree(from, dir, [](const string& p) { return p == "template.json" || p == "preview.png"; }, nullptr, error)) return false; if (fs::exists(from + "/preview.png")) fs::copyFile(from + "/preview.png", dir + "/.core/preview.png");
+    Project p; if (!loadProject(dir, p, error)) return false; p.name = name.empty() ? fs::fileName(dir) : string(name); bool ok = saveProject(p) && fs::writeText(dir + "/.gitignore", ".core/\nbuild/\nshots/\n");
     string guide = "# " + p.name + "\n\nA game made with Core Engine. Read `" + engineDir() + "/CLAUDE.md` first: scene format, components, C++ API and the command line are described there.\n\n- Run: `" + engineDir() + "/core.cmd run .`\n- Edit: `" + engineDir() + "/core.cmd edit .`\n- Look at it without a window: `" + engineDir() + "/core.cmd shot . --out shot.png`\n"; ok &= fs::writeText(dir + "/CLAUDE.md", guide); if (!ok) error = "cannot write to " + dir; return ok;
+}
+bool renameProject(const string& dir, string_view name, string& newDir, string& error) { // the name of the game and its folder
+    const string safe = fileNameFor(name); if (safe.empty()) { error = "this is not a name"; return false; } Project p; if (!loadProject(dir, p, error)) return false; newDir = fs::join(fs::parent(dir), safe);
+    if (newDir != dir) { if (toLower(newDir) != toLower(dir) && fs::exists(newDir)) { error = newDir + " already exists"; return false; } if (!fs::moveFile(dir, newDir)) { error = "the folder cannot be renamed. Is a file of it open in another program?"; return false; } }
+    p.dir = newDir; p.name = string(name); if (saveProject(p)) return true; error = "cannot write " + p.file(); return false;
+}
+bool copyProject(const string& dir, string_view name, string& newDir, string& error, const std::function<bool(const string&, f32)>& show) { // without what can be made again
+    const string safe = fileNameFor(name); if (safe.empty()) { error = "this is not a name"; return false; } newDir = fs::join(fs::parent(dir), safe); if (fs::exists(newDir)) { error = newDir + " already exists"; return false; } if (!fs::createDirectories(newDir)) { error = "cannot create " + newDir; return false; }
+    if (!copyTree(dir, newDir, [](const string& p) { return p == ".core" || p == "build" || p == "shots"; }, show, error)) { std::error_code e; std::filesystem::remove_all(widen(newDir), e); /* our own half copy */ return false; } if (fs::exists(dir + "/.core/preview.png")) fs::copyFile(dir + "/.core/preview.png", newDir + "/.core/preview.png"); Project p; if (!loadProject(newDir, p, error)) return false; p.name = string(name); if (saveProject(p)) return true; error = "cannot write " + p.file(); return false;
 }
 
 // ---- game module --------------------------------------------------------------------------------------------------------

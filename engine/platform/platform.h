@@ -36,7 +36,7 @@ public:
     explicit Window(const WindowDesc& d); ~Window();
     bool pump(); // processes messages; false when the window was closed
     void* handle() const { return m_hwnd; } u32 width() const { return m_w; } u32 height() const { return m_h; } bool minimized() const { return m_minimized; } bool focused() const; f32 dpiScale() const;
-    void setTitle(string_view t); void setFullscreen(bool on); bool fullscreen() const { return m_fullscreen; } void close() { m_open = false; } void show();
+    void setTitle(string_view t); void setFullscreen(bool on); bool fullscreen() const { return m_fullscreen; } void close() { m_open = false; } void show(); void setSize(u32 w, u32 h); /* centred, of what is inside, at 100 % scaling */ void maximize(); bool maximized() const;
     std::function<bool(void* hwnd, u32 msg, u64 w, i64 l)> hook; // returns true when the message was consumed (UI)
     std::function<void(const vector<string>&)> onDrop; std::function<bool()> onClose; // onClose: return false to keep the window open
     i64 message(void* hwnd, u32 msg, u64 w, i64 l);

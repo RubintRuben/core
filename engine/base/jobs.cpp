@@ -57,6 +57,7 @@ static void workerMain(u32 i) {
         b->users.fetch_sub(1, std::memory_order_release);
     }
 }
+static u32 s_bgLimit = 2;
 static void backgroundMain(u32 i) {
     SetThreadDescription(GetCurrentThread(), widen(format("core background %u", i)).c_str());
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -65,7 +66,7 @@ static void backgroundMain(u32 i) {
         std::function<void()> task;
         {
             std::unique_lock lock(s_bgMutex);
-            s_bgCv.wait(lock, [] { return s_quit || !s_tasks.empty(); });
+            s_bgCv.wait(lock, [] { return s_quit || (!s_tasks.empty() && s_running < s_bgLimit); });
             if (s_quit) break;
             task = std::move(s_tasks.front()); s_tasks.pop_front(); s_running++;
         }
@@ -81,7 +82,7 @@ void init() {
     s_quit = false;
     u32 hw = std::max(2u, std::thread::hardware_concurrency());
     for (u32 i = 0; i + 1 < hw; i++) s_workers.emplace_back(workerMain, i);
-    for (u32 i = 0; i < std::max(2u, hw / 3); i++) s_bg.emplace_back(backgroundMain, i);
+    s_bgLimit = std::max(2u, hw / 3); for (u32 i = 0; i < std::max(2u, hw - 1); i++) s_bg.emplace_back(backgroundMain, i); // a third of them works while a game runs, all of them while somebody waits: hurry()
 }
 void shutdown() {
     { std::scoped_lock l(s_mutex, s_bgMutex); s_quit = true; s_tasks.clear(); }
@@ -101,6 +102,7 @@ void parallelForImpl(u32 count, u32 grain, void (*fn)(void*, u32, u32), void* ct
     { std::lock_guard lock(s_mutex); std::erase(s_batches, &b); }
     while (b.done.load(std::memory_order_acquire) < count || b.users.load(std::memory_order_acquire) > 0) _mm_pause();
 }
+void hurry(bool on) { const u32 n = on ? u32(s_bg.size()) : std::max(2u, u32(s_bg.size() + 1) / 3); std::lock_guard lock(s_bgMutex); if (n == s_bgLimit) return; s_bgLimit = n; s_bgCv.notify_all(); }
 void background(std::function<void()> task) {
     { std::lock_guard lock(s_bgMutex); s_tasks.push_back(std::move(task)); }
     s_bgCv.notify_one();

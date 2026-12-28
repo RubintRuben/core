@@ -1,0 +1,15 @@
+{
+  "name": "First person",
+  "startScene": "scenes/main.scene",
+  "window": {
+    "width": 1600,
+    "height": 900,
+    "fullscreen": false,
+    "vsync": true
+  },
+  "input": {
+    "jump": "Space PadA",
+    "run": "Shift PadLB",
+    "use": "E PadX"
+  }
+}

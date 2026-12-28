@@ -20,5 +20,6 @@ CORE_API bool savePng(string_view path, u32 w, u32 h, const void* rgba8);
 enum class TextureUsage : u8 { Color, Linear, Normal, Hdr, Exact, Sprite }; // Exact = sRGB without compression, for pixel art; Sprite = Color that keeps its size; Color = sRGB BC7, Linear = BC7, Normal = BC5, Hdr = RGB9E5
 struct TextureHeader { u32 magic, version, format, width, height, mips; u32 flags; u32 dataOffset; f32 average[4]; }; // flags: 1 = has alpha
 inline constexpr u32 kTextureMagic = 0x58455443; // CTEX
-CORE_API vector<u8> cookTexture(Image& img, TextureUsage usage, u32 maxSize = 4096); // returns a complete .ctex file
+CORE_API vector<u8> cookTexture(Image& img, TextureUsage usage, u32 maxSize = 4096, bool fast = false); // returns a complete .ctex file; fast: while a finished game loads
+CORE_API vector<u8> smallTexture(string_view source, TextureUsage usage, span<const u8> cooked); // what a finished game brings instead: a JPEG file, or the packed .ctex
 } // namespace core

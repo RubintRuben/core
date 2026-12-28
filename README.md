@@ -12,10 +12,10 @@ Ha megjelenik egy új verzió, a szerkesztőben fent egy narancssárga **Update*
 
 ## Indítás
 
-- Szerkesztő: az asztali parancsikon vagy `core.cmd edit`. A kezdőképernyőn lehet új projektet csinálni vagy meglévőt megnyitni.
+- Szerkesztő: az asztali parancsikon vagy `core.cmd edit`. A kezdőablakban lehet új projektet csinálni (sablonból: belső nézetes 3D, 2D ugrálós, alap vagy üres), meglévőt megnyitni, átnevezni, másolni és törölni (a Lomtárba kerül).
 - A projektek helye: `C:\Users\<név>\CoreProjects`
 - Új projekt parancsból: `core.cmd new Jatekom`, megnyitás: `core.cmd edit Jatekom`, játék: `core.cmd run Jatekom`
-- Kész játék: *File → Build game* vagy `core.cmd package Jatekom`. A projekt `build` mappájába kerül, például `build/Jatekom/Jatekom.exe`, mellé egy `Jatekom.zip` is: **ezt a zipet kell elküldeni** másnak, kicsomagolás után a benne lévő `.exe` indítja.
+- Kész játék: *File → Build game* (Ctrl+B) vagy `core.cmd package Jatekom`. A projekt `build` mappájába kerül, például `build/Jatekom/Jatekom.exe`, mellé egy `Jatekom.zip` is: **ezt a zipet kell elküldeni** másnak, kicsomagolás után a benne lévő `.exe` indítja.
 - Teljes képernyő minden játékban: F11 vagy Alt+Enter.
 
 ## Munka Claude-dal
@@ -24,7 +24,9 @@ Nyisd meg a projekt mappáját Claude Code-ban, és írd le, mit szeretnél. A p
 
 ## Billentyűk a szerkesztőben
 
-Jobb egérgomb + WASD: repülés · F: ráközelít a kijelöltre · W / E / R: mozgat, forgat, méretez · Ctrl+P: játék indítása, leállítása · Ctrl+S: mentés · Ctrl+Z / Ctrl+Y: vissza, újra · Ctrl+D: másolat · F2: átnevezés
+Jobb egérgomb + WASD: repülés · F: ráközelít a kijelöltre · W / E / R: mozgat, forgat, méretez · Ctrl+P: játék indítása, leállítása · Ctrl+S: mentés · Ctrl+Z / Ctrl+Y: vissza, újra · Ctrl+D: másolat · F2: átnevezés · F1: az összes billentyű
+
+Méretezés (R): az oldalak színes fogói csak azt az oldalt mozgatják, a szemközti a helyén marad. A sarkok arányosan méreteznek. Shift: az oldal is arányosan, Alt: középről mindkét irányba, Ctrl: rácshoz igazítás be vagy ki, Escape: vissza.
 
 ## Gépigény
 

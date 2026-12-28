@@ -135,6 +135,13 @@ static Image halve(const Image& s, TextureUsage usage) {
     Image d; d.width = max(1u, s.width / 2); d.height = max(1u, s.height / 2); d.hdr = s.hdr; d.pixels.resize(size_t(d.width) * d.height * (s.hdr ? 16 : 4));
     jobs::parallelFor(d.height, 32, [&](u32 y) {
         // Exact area filter for odd sizes: 2 or 3 source texels per target texel
+        if (!s.hdr && !(s.width & 1) && !(s.height & 1)) { // the usual case: four texels become one
+            u8* o = d.pixels.data() + size_t(y) * d.width * 4; const u8 *a = s.pixels.data() + size_t(y) * 2 * s.width * 4, *b = a + size_t(s.width) * 4; for (u32 x = 0; x < d.width; x++, o += 4, a += 8, b += 8) {
+                const u32 alpha = a[3] + a[7] + b[3] + b[7]; o[3] = u8((alpha + 2) / 4);
+                if (usage == TextureUsage::Normal) { const float3 n = normalize(float3(f32(a[0] + a[4] + b[0] + b[4]), f32(a[1] + a[5] + b[1] + b[5]), f32(a[2] + a[6] + b[2] + b[6])) - float3(510)); o[0] = u8(n.x * 127.5f + 128.f); o[1] = u8(n.y * 127.5f + 128.f); o[2] = u8(n.z * 127.5f + 128.f); }
+                else if (usage != TextureUsage::Color) for (int c = 0; c < 3; c++) o[c] = u8((a[c] + a[c + 4] + b[c] + b[c + 4] + 2) / 4);
+                else if (alpha == 1020) for (int c = 0; c < 3; c++) o[c] = s_toSrgb[int((s_toLinear[a[c]] + s_toLinear[a[c + 4]] + s_toLinear[b[c]] + s_toLinear[b[c + 4]]) * 1024)];
+                else { const f32 w[4] = {a[3] / 255.f + 1e-3f, a[7] / 255.f + 1e-3f, b[3] / 255.f + 1e-3f, b[7] / 255.f + 1e-3f}, k = 4096 / (w[0] + w[1] + w[2] + w[3]); for (int c = 0; c < 3; c++) o[c] = s_toSrgb[int(min((s_toLinear[a[c]] * w[0] + s_toLinear[a[c + 4]] * w[1] + s_toLinear[b[c]] * w[2] + s_toLinear[b[c + 4]] * w[3]) * k, 4096.f))]; } } return; }
         const f32 sy = f32(s.height) / f32(d.height), sx = f32(s.width) / f32(d.width);
         for (u32 x = 0; x < d.width; x++) {
             u32 x0 = u32(f32(x) * sx), x1 = min(s.width - 1, max(x0, u32(std::ceil(f32(x + 1) * sx)) - 1)), y0 = u32(f32(y) * sy), y1 = min(s.height - 1, max(y0, u32(std::ceil(f32(y + 1) * sy)) - 1)); f32 a[4] = {}, w = 0, wc = 0;
@@ -155,11 +162,12 @@ static u32 packRgb9e5(const f32* p) {
     f32 r = clamp(p[0], 0.f, 65408.f), g = clamp(p[1], 0.f, 65408.f), b = clamp(p[2], 0.f, 65408.f), m = max(r, max(g, b)); int e = m > 0 ? max(-16, int(std::floor(std::log2(m)))) + 16 : 0; f32 d = std::exp2(f32(e - 24)); if (int(m / d + .5f) == 512) { d *= 2; e++; }
     return u32(r / d + .5f) | u32(g / d + .5f) << 9 | u32(b / d + .5f) << 18 | u32(e) << 27;
 }
-static void compress(const Image& s, u32 format, vector<u8>& out) {
+void compressFast(const Image& s, u32 format, u8* out); // fastbc.cpp
+static void compress(const Image& s, u32 format, vector<u8>& out, bool fast) {
     size_t at = out.size();
     if (format == DXGI_FORMAT_R9G9B9E5_SHAREDEXP) { size_t n = size_t(s.width) * s.height; out.resize(at + n * 4); u32* d = reinterpret_cast<u32*>(out.data() + at); const f32* p = reinterpret_cast<const f32*>(s.pixels.data()); jobs::parallelFor(u32(n), 16384, [&](u32 i) { d[i] = packRgb9e5(p + size_t(i) * 4); }); return; }
     if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) { out.insert(out.end(), s.pixels.begin(), s.pixels.end()); return; }
-    u32 bw = (s.width + 3) / 4, bh = (s.height + 3) / 4; out.resize(at + size_t(bw) * bh * 16); u8* d = out.data() + at;
+    u32 bw = (s.width + 3) / 4, bh = (s.height + 3) / 4; out.resize(at + size_t(bw) * bh * 16); u8* d = out.data() + at; if (fast) { compressFast(s, format, d); return; }
     bc7enc_compress_block_params bp; bc7enc_compress_block_params_init(&bp); bp.m_max_partitions = 0; bp.m_uber_level = 0; bp.m_try_least_squares = true; if (format == DXGI_FORMAT_BC7_UNORM_SRGB) bc7enc_compress_block_params_init_perceptual_weights(&bp); else bc7enc_compress_block_params_init_linear_weights(&bp);
     jobs::parallelFor(bh, 4, [&](u32 by) {
         for (u32 bx = 0; bx < bw; bx++) {
@@ -168,7 +176,7 @@ static void compress(const Image& s, u32 format, vector<u8>& out) {
         }
     });
 }
-vector<u8> cookTexture(Image& img, TextureUsage usage, u32 maxSize) {
+vector<u8> cookTexture(Image& img, TextureUsage usage, u32 maxSize, bool fast) {
     std::call_once(s_tables, initTables); const bool exact = usage == TextureUsage::Exact || (usage == TextureUsage::Sprite && ((img.width & 3) || (img.height & 3))); if (exact || usage == TextureUsage::Sprite) usage = TextureUsage::Color; TextureHeader h{}; h.magic = kTextureMagic; h.version = 2; h.dataOffset = sizeof h; vector<u8> out(sizeof h);
     if (img.blockFormat && ((img.width & 3) || (img.height & 3) || (img.mips == 1 && max(img.width, img.height) > 4))) { string e; if (!decompress(img, e) && ((img.width & 3) || (img.height & 3))) return out; } // compressed again, with smaller versions and a size D3D12 accepts
     if (string e; exact && img.blockFormat) decompress(img, e); if (img.blockFormat) { // already compressed: pass through
@@ -188,11 +196,17 @@ vector<u8> cookTexture(Image& img, TextureUsage usage, u32 maxSize) {
         img = std::move(r);
     }
     h.width = img.width; h.height = img.height; if (!img.hdr) for (size_t i = 3; i < img.pixels.size(); i += 4) if (img.pixels[i] < 250) { h.flags |= 1; break; }
-    for (;;) {
-        compress(img, h.format, out); h.mips++;
+    fast |= !(h.flags & 1); /* without transparency the quick way is even a little closer to the original */ for (;;) {
+        compress(img, h.format, out, fast); h.mips++;
         if (img.width == 1 && img.height == 1) { for (int c = 0; c < 4; c++) h.average[c] = img.hdr ? reinterpret_cast<f32*>(img.pixels.data())[c] : usage == TextureUsage::Color && c < 3 ? s_toLinear[img.pixels[c]] : f32(img.pixels[c]) / 255; break; }
         img = halve(img, usage);
     }
     memcpy(out.data(), &h, sizeof h); return out;
+}
+vector<u8> smallTexture(string_view source, TextureUsage usage, span<const u8> cooked) {
+    vector<u8> packed = fs::pack(cooked); if (source.empty() || (usage != TextureUsage::Color && usage != TextureUsage::Linear && usage != TextureUsage::Normal)) return packed; const string x = fs::extension(source); const TextureHeader& h = *reinterpret_cast<const TextureHeader*>(cooked.data()); if (h.flags & 1) return packed; vector<u8> b;
+    if ((x == ".jpg" || x == ".jpeg") && fs::readFile(source, b)) { int w = 0, hh = 0, n = 0; if (stbi_info_from_memory(b.data(), int(b.size()), &w, &hh, &n) && max(w, hh) <= 4096 && b.size() < packed.size()) return b; }
+    Image i; string e; if (!loadImage(source, i, e, true) || i.hdr || i.blockFormat || max(i.width, i.height) > 4096 || min(i.width, i.height) < 64) return packed; vector<u8> rgb(size_t(i.width) * i.height * 3); for (size_t k = 0, n = size_t(i.width) * i.height; k < n; k++) memcpy(&rgb[k * 3], &i.pixels[k * 4], 3);
+    b.clear(); stbi_write_jpg_to_func([](void* to, void* d, int n) { auto* v = static_cast<vector<u8>*>(to); v->insert(v->end(), static_cast<u8*>(d), static_cast<u8*>(d) + n); }, &b, int(i.width), int(i.height), 3, rgb.data(), 94); return !b.empty() && b.size() * 4 < packed.size() * 3 ? b : packed;
 }
 } // namespace core

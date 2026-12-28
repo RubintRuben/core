@@ -28,6 +28,9 @@ Frame: culling → mesh shaders → visibility buffer → decals → G-buffer �
 - Radiance cache: besides the light every cell remembers the average colour of its surface (`cacheColor`). Blurred rays take both from there and do not run the material shader, the most expensive part of a hit. Sharp reflections and refractions run it.
 - Rays carry a mask (`RAYMASK_*` in shared.h): scattered light passes through clear water and panes, `RAYMASK_SELECTED` finds the selection for the outline of the editor (passes/outline.hlsl).
 - Editor keys: right mouse + WASD flies, F frames, W/E/R move, turn, scale, Q select, X local or world, G grid, Ctrl+P play, Ctrl+S/Z/Y/D/C/V/A, F2 rename.
+- `core.cmd package` takes what the start scene, the code and `include` name, also names put together in code (`"steps/" + ground + "_%d.wav"`). It answers the size by kind and `notIncluded`: files under `assets/` that nothing names. Textures and models are stored compressed, sounds as FLAC; the packed forms stay in `.core/cache/small`, so the second build takes a third of the time. DLSS and FSR are 111 MB of every game, `"package":{"fsr":false}` leaves one out.
+- `audio` answers `playing`, the files that sound right now: good for testing steps and doors without ears. `stats` has `unevenMs`, how far pictures were shown from their even place in time.
+- Work that lets somebody wait calls `App::report(title, what, part)`; it draws the bar and returns false after Cancel. `CORE_PROJECTS` (environment) moves the folder of the projects, for tests of the project window.
 - What a finished game needs to know about shaders goes through `custom::package()` and the manifest. A field missing there (`shared`) made built games half as fast as the editor. `ez.exe --remote` lets `ctl` measure a finished game.
 
 ## New version

@@ -56,7 +56,7 @@ void World::updateTransforms() {
     vector<u32> flat, nested; for (u32 i : m_moveQueue) if (m_alive[i]) (valid(m_parent[i]) ? nested : flat).push_back(i);
     jobs::parallelFor(u32(flat.size()), 512, [&](u32 k) { compute(flat[k]); }); for (u32 i : flat) m_moveMark[i] = 0;
     std::function<void(u32)> resolve = [&](u32 i) { if (!m_moveMark[i]) return; Entity p = m_parent[i]; if (valid(p)) resolve(p.index()); const Transform& t = m_local[i]; mat4 l = composeTRS(t.position, t.rotation, t.scale); m_world[i] = valid(p) ? m_world[p.index()] * l : l; m_moveMark[i] = 0; }; for (u32 i : nested) resolve(i);
-    for (u32 i : m_moveQueue) { m_moveMark[i] = 0; if (m_alive[i]) m_moved.push_back({i | u32(m_gen[i]) << 20}); } m_moveQueue.clear();
+    const size_t first = m_moved.size(); for (u32 i : m_moveQueue) { m_moveMark[i] = 0; if (m_alive[i]) m_moved.push_back({i | u32(m_gen[i]) << 20}); } m_moveQueue.clear(); if (m_playing) m_shifted.insert(m_shifted.end(), m_moved.begin() + first, m_moved.end());
     if (m_moved.size() > m_gen.size() * 2) { std::sort(m_moved.begin(), m_moved.end(), [](Entity a, Entity b) { return a.id < b.id; }); m_moved.erase(std::unique(m_moved.begin(), m_moved.end()), m_moved.end()); } // nobody collects them
 }
 

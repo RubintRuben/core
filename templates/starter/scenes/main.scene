@@ -1,0 +1,11 @@
+{
+  "core": 1,
+  "settings": {},
+  "entities": [
+    {"id": 1, "name": "Environment", "components": {"Environment": {"sunAzimuth": 35, "sunElevation": 42}, "PostProcess": {}}},
+    {"id": 2, "name": "Camera", "position": [0, 1.7, 6], "rotation": [-6, 0, 0], "components": {"Camera": {"fov": 60}}},
+    {"id": 3, "name": "Ground", "scale": [60, 1, 60], "components": {"MeshRenderer": {"model": "core:plane", "materials": ["assets/materials/ground.mat"]}, "Collider": {"shape": "Box", "size": [1, 0.1, 1], "center": [0, -0.05, 0]}}},
+    {"id": 4, "name": "Cube", "position": [0, 0.5, 0], "rotation": [0, 30, 0], "components": {"MeshRenderer": {"model": "core:cube", "materials": ["assets/materials/orange.mat"]}, "RigidBody": {}, "Spinner": {"speed": 40}}},
+    {"id": 5, "name": "Sphere", "position": [1.6, 0.5, 0.4], "components": {"MeshRenderer": {"model": "core:sphere", "materials": ["assets/materials/metal.mat"]}, "RigidBody": {}}}
+  ]
+}

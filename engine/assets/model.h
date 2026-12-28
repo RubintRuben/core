@@ -13,7 +13,7 @@ struct MaterialDesc { // authoring parameters, also the content of .mat files
 };
 struct ModelLod { u32 meshletOffset, meshletCount, meshletVertexOffset, meshletTriangleOffset; u32 firstGeometry, geometryCount; f32 error; u32 triangles, firstVertex, vertices; /* end of the range; only the first ones are used: they are sorted by the coarsest level that needs them */ };
 struct ModelGeometry { u32 positionOffset, attribOffset, indexOffset, indexCount; u32 vertexCount, submesh, material, firstVertex, ownVertices, loose; /* > 0: a range that no other geometry uses */ };
-struct ModelMesh { string name; AABB bounds; float4 sphere; vector<ModelLod> lods; vector<ModelGeometry> geometries; u32 submeshes = 0, vertexCount = 0, positionOffset = 0, attribOffset = 0, skinOffset = ~0u, rayStep = 0; /* rays see a level that is this much coarser */ u32 rayLod(u32 l) const { return min(l + rayStep, u32(lods.size()) - 1); } };
+struct ModelMesh { string name; AABB bounds; float4 sphere; vector<ModelLod> lods, rays; /* plants: what rays and shadow maps see at each level */ vector<ModelGeometry> geometries; u32 submeshes = 0, vertexCount = 0, positionOffset = 0, attribOffset = 0, skinOffset = ~0u, rayStep = 0; /* leaves of plants are this much coarser there */ u32 rayLod(u32 l) const { return min(l + rayStep, u32(lods.size()) - 1); } const ModelLod& ray(u32 l) const { return rays.empty() ? lods[l] : rays[l]; } };
 struct ModelPart { u32 mesh = 0; i32 node = -1; i32 skin = -1; mat4 transform; };
 struct ModelNode { string name; i32 parent = -1; float3 t; quat r; float3 s{1, 1, 1}; };
 struct ModelSkin { vector<i32> joints; vector<mat4> inverseBind; };

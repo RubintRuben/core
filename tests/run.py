@@ -420,6 +420,39 @@ def test_vehicles():
     near([rider['at'][0], rider['at'][1] - platform['at'][1]], [platform['at'][0], .25], .12, 'the rider moves with the platform')
 
 
+def test_moving_colliders():
+    """What has a Collider but no RigidBody takes its body along: a door that opens lets a character through, a crate falls from a shelf that goes away"""
+    (P / 'src/gate.cpp').write_text('#include "core.h"\nusing namespace core;\nstruct Gate { bool open = false; float now = 0; void update(World& w, Entity e, float dt) { const float to = open ? 100.f : 0.f; now += clamp(to - now, -200 * dt, 200 * dt); w.setRotation(e, fromEuler({0, now, 0})); } };\nCORE_COMPONENT(Gate, CORE_FIELD(open))\n'
+        'struct March { float speed = 2; void update(World& w, Entity e, float dt) { physics().moveCharacter(w, e, {0, w.get<CharacterController>(e)->velocity.y - 9.81f * dt, -speed}, dt); } };\nCORE_COMPONENT(March, CORE_FIELD(speed))\n')
+    lane = lambda x, n: f"""entity.create L{n} position={x - 1.05},1,0 scale=1,2,.2 MeshRenderer.model=core:cube Collider={{}}
+        entity.create R{n} position={x + 1.05},1,0 scale=1,2,.2 MeshRenderer.model=core:cube Collider={{}}
+        entity.create Frame{n} position={x - .5},0,0
+        entity.create Door{n} parent=Frame{n} position=0,0,0 Collider={{shape:"Box",size:[1,2,.06],center:[.5,1,0]}} Gate={{}}
+        entity.create Man{n} position={x},.1,2 CharacterController={{}} March={{}}
+        entity.create Hat{n} parent=Man{n} position=0,1,0 Collider={{shape:"Box",size:[.3,.3,.3]}}"""
+    r = run(f"""code.build
+        scene.new
+        {GROUND.strip()}
+        {lane(0, 1)}
+        {lane(6, 2)}
+        entity.create Shelf position=12,2,0 scale=2,.1,2 MeshRenderer.model=core:cube Collider={{}}
+        entity.create Crate position=12,2.6,0 MeshRenderer.model=core:cube RigidBody={{}}
+        wait
+        play
+        entity.set Door1 Gate.open=true
+        wait 150
+        entity.get Man1
+        entity.get Man2
+        entity.get Crate
+        entity.set Shelf position=12,2,20
+        wait 90
+        entity.get Crate""")
+    through, stopped, lying, fallen = parts(r)
+    assert through['at'][2] < -1, f'the open door still blocks: {through["at"]}'
+    assert stopped['at'][2] > .2, f'the closed door lets people through: {stopped["at"]}'
+    near(lying['at'][1], 2.55, .05, 'the crate lies on the shelf'); near(fallen['at'][1], .5, .05, 'and falls when the shelf goes away')
+
+
 def test_animation():
     """Events at a second of the clip, root motion, blends, layers, and a ragdoll that falls and gets up again"""
     (P / 'src/steps.cpp').write_text('#include "core.h"\nusing namespace core;\nstruct Steps { int left = 0, right = 0, ended = 0; void onEvent(World& w, Entity e, const string& s) { left += s == "left"; right += s == "right"; ended += s == "Wave.end"; } };\nCORE_COMPONENT(Steps, CORE_FIELD(left, State{}), CORE_FIELD(right, State{}), CORE_FIELD(ended, State{}))\n')
@@ -892,6 +925,7 @@ def test_memory():
     make = '\n'.join(f'material.set assets/big/m{i}.mat baseTexture=assets/big/t{i}.png\nentity.create B{i} position={i * 2 - 2},0,0 MeshRenderer={{model:"core:sphere",materials:["assets/big/m{i}.mat"]}}' for i in range(3))
     out = [WORK / f'mem{i}.png' for i in range(2)]
     r = run(f"""scene.new
+        entity.set Environment PostProcess={{autoExposure:false,manualEv:15.6}}
         {make}
         camera.set 0,0,6 0,0,0
         wait
@@ -1139,6 +1173,68 @@ def test_docs():
     return f'{count} examples'
 
 
+def test_editor():
+    """The tools of the editor, used with the mouse and the keys, without a window"""
+    p = subprocess.Popen([str(ROOT / 'bin/CoreEditor.exe'), str(P), '--headless', '--size', '1600x900'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def ctl(text):
+        r = cli('ctl', text, '--pid', p.pid)
+        return json.loads(r.stdout[r.stdout.index('{'):]) if '{' in r.stdout else {}
+    def box(name='Cube'):
+        d = ctl(f'wait 3; get {name}; wait 1')['results'][1]['data']
+        return np.array([d['boundsMin'], d['boundsMax']]), d
+    try:
+        for _ in range(60):
+            if ctl('status; wait 1').get('ok'):
+                break
+            time.sleep(.5)
+        ctl('scene.new; add Cube position=0,.5,0 MeshRenderer.model=core:cube; cam position=0,2.5,4 rotation=-27,0,0; select Cube; ui x=700 y=560; ui key=R; wait 20')
+        ctl(f'shot "{(WORK / "editor.png").as_posix()}" window=true frames=2; wait 1')
+        a, _ = box()
+        shown = picture(WORK / 'editor.png')[:620, :1240]
+        shown[:, :300] = 0  # only the view
+        green = np.argwhere((shown[:, :, 1] > 150) & (shown[:, :, 0] < 130) & (shown[:, :, 2] < 110))  # the handle on top
+        assert len(green) > 20, 'the box of the scale tool is missing'
+        top = green[green[:, 0] < green[:, 0].min() + 14].mean(0)
+        x, y = int(top[1]), int(top[0])
+        ctl(f'ui x={x} y={y} drag=[{x},{y - 60}]; wait 3')
+        b, d = box()
+        assert b[1, 1] > a[1, 1] + .2, f'the top did not move: {b}'
+        near(b[0], a[0], .002, 'the other sides stay where they are')
+        near([b[1, 0], b[1, 2]], [a[1, 0], a[1, 2]], .002, 'only one direction')
+        ctl('ui key=Ctrl+Z; wait 3')
+        near(box()[0], a, .002, 'undo')
+        ctl('add Ball position=2,.5,0 MeshRenderer.model=core:sphere; select Cube; ui x=700 y=600; wait 2; ui key=Ctrl+G; wait 3')
+        assert box()[1].get('parentId') or ctl('get Group; wait 1')['results'][0]['ok'], 'group'
+        near(box()[0], a, .002, 'grouping moves nothing')
+        ctl('ui key=Ctrl+Shift+G; wait 3')
+        assert not ctl('get Group; wait 1').get('ok'), 'ungroup'
+        near(box()[0], a, .002, 'ungrouping moves nothing')
+        ctl('set Cube position=0,3,0; select Cube; wait 2; ui key=End; wait 3')
+        near(box()[0][0, 1], 0, .01, 'dropped to the ground')
+    finally:
+        ctl('quit')
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    return 'one sided scaling, undo, group, ground'
+
+
+def test_room():
+    """Sunlit fog outside must not shine through the walls of a dark room"""
+    walls = [('0,-.05,0', '4,.1,4'), ('0,2.55,0', '4,.1,4'), ('0,1.25,-2', '4,2.6,.1'), ('0,1.25,2', '4,2.6,.1'), ('-2,1.25,0', '.1,2.6,4'), ('2,1.25,0', '.1,2.6,4')]
+    lines = ['scene.new'] + [f'add Wall{i} position={p} scale={s} MeshRenderer.model=core:cube' for i, (p, s) in enumerate(walls)]
+    lines += ['add Lamp position=0,2.2,0 Light={intensity:300}', 'set Camera position=0,1.5,1.6 rotation=0,0,0', 'set Environment PostProcess={autoExposure:false,manualEv:7}', 'set Environment Environment={volumetric:true,fogDensity:0,sunElevation:30}', 'play', 'wait 60', f'shot "{(WORK / "room0.png").as_posix()}"', 'stop',
+              'set Environment Environment={volumetric:true,fogDensity:.03,sunElevation:30}', 'play', 'wait 60', f'shot "{(WORK / "room1.png").as_posix()}"', f'wait 1', f'shot "{(WORK / "room2.png").as_posix()}" frames=0', 'stop']
+    run('\n'.join(lines))
+    a, b, c = (picture(WORK / f'room{i}.png') for i in range(3))
+    assert a.mean() > 20, 'the lamp is on'
+    haze, flicker = (b - a).mean((0, 1)).max(), np.abs(c - b).max(2)
+    assert np.percentile(b - a, 99) < 14 and haze < 6, f'pale spots: {haze:.1f}, {np.percentile(b - a, 99):.0f}'
+    assert (flicker > 25).mean() < .0005, f'flicker {(flicker > 25).mean():.4f}'
+    return f'haze {haze:.1f}, {np.percentile(b - a, 99):.0f} at most'
+
+
 def test_package():
     """A finished game with everything in it has to look the same as in the editor, also without the DLSS files"""
     out = WORK / 'game'
@@ -1172,7 +1268,10 @@ def test_package():
     files = {f.name.lower() for f in out.rglob('*')}
     listed = {s['path']: s for s in json.loads((out / 'data/manifest.json').read_text('utf8'))['shaders']}
     assert listed['core:foliage']['shared'], 'without it every tree computes its own wind, five times as slow as in the editor'
-    assert (out.parent / f'{out.name}.zip').stat().st_size > 1e7, 'a zip to send to somebody'
+    import zipfile
+    with zipfile.ZipFile(out.parent / f'{out.name}.zip') as z:  # to send to somebody
+        inside = {n: z.read(n) for n in z.namelist()}  # this checks the sums, too
+    assert inside == {f'{out.name}/{f.relative_to(out).as_posix()}': f.read_bytes() for f in out.rglob('*') if f.is_file()}, 'the zip has to be the same as the folder'
     assert not any(f.endswith(('.pdb', '.lib', '.cpp', '.hlsl')) for f in files), files
     assert (out / 'data/assets/table.bin').exists(), 'include in project.json'
     text = (out / 'licenses.txt').read_text('utf8')

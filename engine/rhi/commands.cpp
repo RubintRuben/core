@@ -29,7 +29,7 @@ void Cmd::dispatch(Pipeline* p, const void* push, u32 n, u32 x, u32 y, u32 z) {
     if (!x || !y || !z) return; flush(); list->SetPipelineState(pso(p)); if (n) list->SetComputeRoot32BitConstants(0, n / 4, push, 0); list->Dispatch(x, y, z);
 }
 void Cmd::computeIndirect(Pipeline* p, const void* push, u32 n, Buffer& args, u64 off) {
-    transition(args, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); flush(); list->SetPipelineState(pso(p)); if (n) list->SetComputeRoot32BitConstants(0, n / 4, push, 0);
+    if (!(args.state & D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT)) transition(args, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); flush(); list->SetPipelineState(pso(p)); if (n) list->SetComputeRoot32BitConstants(0, n / 4, push, 0);
     list->ExecuteIndirect(g.sigDispatch.Get(), 1, args.res.Get(), off, nullptr, 0);
 }
 void Cmd::beginRender(std::initializer_list<Texture*> colors, Texture* depth, bool clearDepth, const f32* clearColor) {

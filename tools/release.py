@@ -19,7 +19,7 @@ vs = subprocess.run([os.environ['ProgramFiles(x86)'] + '/Microsoft Visual Studio
 crt = sorted(Path(vs).glob('VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT'), key=lambda p: [int(x) for x in re.findall(r'\d+', p.parts[-3])]) if vs else []
 for n in ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
     files[f'bin/{n}'] = (crt[-1] if crt else Path(os.environ['SystemRoot']) / 'System32') / n
-for pattern in ('shaders/**/*.hlsl', 'shaders/**/*.h', 'engine/**/*.h', 'docs/*.md'):
+for pattern in ('shaders/**/*.hlsl', 'shaders/**/*.h', 'engine/**/*.h', 'docs/*.md', 'templates/**/*.*'):
     files.update({p.relative_to(ROOT).as_posix(): p for p in ROOT.glob(pattern)})
 for n in ('CLAUDE.md', 'README.md', 'core.cmd', 'tools/core.ps1', 'tools/game_module.cpp', 'third_party/ninja/ninja.exe'):
     files[n] = ROOT / n

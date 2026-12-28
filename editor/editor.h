@@ -1,4 +1,4 @@
-// Core Editor - state shared by its windows. main.cpp: start-up, launcher, menus. viewport.cpp: 3D view, camera, gizmos.
+// Core Editor - state shared by its windows. main.cpp: start-up, menus. launcher.cpp: projects, build of a game, progress. viewport.cpp: 3D view, camera, gizmos.
 // panels.cpp: hierarchy, inspector, console, project settings. browser.cpp: assets, thumbnails, import. widgets.cpp: theme and controls.
 #pragma once
 #include "app/app.h"
@@ -20,7 +20,7 @@ constexpr ImU32 rgb(u32 c, u32 a = 255) { return (c >> 16 & 255) | (c & 0xFF00) 
 constexpr u32 kAccent = 0xFF8B3D, kText = 0xE4E6EA, kDim = 0x8B919C, kX = 0xE5484D, kY = 0x6CBF4B, kZ = 0x4C8DFF, kWarn = 0xF2B84B, kError = 0xF0595E, kGood = 0x5CC98A;
 }
 enum class Tool : u8 { Select, Move, Rotate, Scale };
-struct Config { vector<string> recent; string projectsDir; f32 cameraSpeed = 5, snapMove = .25f, snapRotate = 15, snapScale = .1f; bool snap = false, worldSpace = true, stats = false, icons = true, grid = true; };
+struct Config { vector<string> recent; string projectsDir; f32 cameraSpeed = 5, snapMove = .25f, snapRotate = 15, snapScale = .1f; bool snap = false, worldSpace = true, stats = false, icons = true, grid = true, byName = false; };
 struct AssetEntry { string path, name, dir; const char* kind = ""; bool directory = false; u64 mtime = 0, size = 0; }; // path is relative to the project
 
 class Editor : NoCopy {
@@ -33,15 +33,23 @@ public:
 private:
     App& app; Config cfg; bool m_keep; string m_ini;
     // main.cpp
-    void launcher(); void topBar(); void statusBar(); void dockSpace(); void shortcuts(); void popups(); void loadConfig(); void saveConfig(); void toast(string text, bool error = false, string openPath = {}); void drawToasts();
+    void topBar(); void statusBar(); void dockSpace(); void shortcuts(); void popups(); void loadConfig(); void saveConfig(); void toast(string text, bool error = false, string openPath = {}); void drawToasts();
     void guard(std::function<void()> action); void prompt(string title, string value, string button, std::function<void(string)> done); void saveScene(bool as); void openSceneDialog(string path); void createMenu(Entity parent); void leavePlay(); void projectChanged(); string m_projectDir;
-    struct Toast { string text, path; bool error; f64 until; }; vector<Toast> m_toasts; std::function<void()> m_guarded, m_later; bool m_askSave = false, m_layoutReset = false; struct { string title, value, button; std::function<void(string)> done; bool open = false; } m_prompt; string m_open, m_busy; int m_busyFrames = 0;
-    string m_newName = "My Game", m_newDir, m_launchError; struct Known { string dir; bool removable; }; vector<Known> m_known; f64 m_nextKnown = 0; void findProjects(); bool m_showProject = false, m_showNew = false;
+    struct Toast { string text, path; bool error; f64 until; }; vector<Toast> m_toasts; std::function<void()> m_guarded, m_later; bool m_askSave = false, m_layoutReset = false; struct { string title, value, button; std::function<void(string)> done; bool open = false; } m_prompt; string m_open;
+    string m_newName = "My Game", m_newDir, m_launchError; bool m_showProject = false;
+    // launcher.cpp
+    struct Known { string dir; bool removable, sample; string name, engine; u64 time; }; vector<Known> m_known; f64 m_nextKnown = 0; string m_projectFilter, m_overProject, m_template = "starter"; vector<Template> m_templates; bool m_showNew = false; void launcher(); void newProject(); void findProjects(); void projectMenu(const Known& k); void askRename(const Known& k); void askDelete(const Known& k);
+    struct Picture { rhi::Texture tex; u64 time = 0; f64 checked = -1; }; hash_map<string, Picture> m_pictures; ImTextureID picture(const string& file); void keepPreview(); f64 m_keepAt = 0;
+    struct { string title, text, button; bool danger = false; std::function<void()> done; bool open = false; } m_ask; void ask(string title, string text, string button, bool danger, std::function<void()> done);
+    void buildDialog(); void busyCard(); bool m_showBuild = false, m_builtOpen = false; string m_buildDir, m_buildFor; f64 m_opened = 0; f32 m_part = 0; int m_quiet = 0;
     // viewport.cpp
     void viewport(); void cameraControl(bool hovered, float2 size); void gizmo(float2 origin, float2 size); void overlays(float2 origin, float2 size); void pickResult(); void statsOverlay(float2 origin, float2 size); void viewToolbar(float2 origin, float2 size);
     enum class PickUse : u8 { None, Select, Toggle, Place, Material }; void pick(PickUse u, float2 px, string payload = {}, Json entity = {}); void place(const string& asset, const Json& entity, float3 position, bool onSurface); void focusSelection(); bool toScreen(float3 p, float2& out) const; void line3(float3 a, float3 b, ImU32 c, f32 thickness = 1.5f); void circle3(float3 c, float3 u, float3 v, f32 r, ImU32 col);
     Tool m_tool = Tool::Move; PickUse m_pickUse = PickUse::None; string m_pickPayload; Json m_pickEntity; mat4 m_viewMat; float2 m_viewPos, m_viewSize; f32 m_tanY = 1, m_tanX = 1; bool m_flying = false, m_gizmoActive = false, m_boxing = false, m_relock = false, m_viewHovered = false; float3 m_velocity; f32 m_focusDistance = 8; float2 m_boxStart; int m_sizeStable = 0; u32 m_wantW = 0, m_wantH = 0; f64 m_speedShown = 0;
     mat4 m_gizmoStart, m_gizmoNow; vector<std::pair<Entity, mat4>> m_gizmoTargets; i32 m_cursor[2] = {};
+    // tools.cpp
+    struct Box { float3 center, half, axis[3], start, dir; f32 grab = 0; int handle = -1; struct Target { Entity e; float3 position; Transform local; }; vector<Target> targets; } m_box; AABB localBounds(Entity root) const; bool scaleBox(const vector<Entity>& roots);
+    void group(); void ungroup(); void hideSelected(); void showAll(); void dropToGround(); void resetTransform(int what); void align(int axis, int side); void nudge(); void keysWindow(); bool m_showKeys = false; string autosaveFile() const; void autosave(); void offerAutosave(); bool m_autosaved = false; f64 m_nextAutosave = 0;
     // panels.cpp
     void hierarchy(); void inspector(); void console(); void projectWindow(); void inspectEntity(Entity e); void inspectTransform(Entity e); void inspectComponent(Entity e, u32 type); void inspectMaterial(const string& path); void inspectAsset(const string& path); void inspectModelMaterials(Entity e); void addComponentMenu(); const char* entityIcon(Entity e, ImU32& tint) const; void entityMenu(Entity e); void rebuildTree();
     bool drawField(const FieldInfo& f, const void* data, Json& out); bool assetField(const char* id, const char* kind, string& path); bool fields(const ComponentType& t, const void* data, const std::function<void(const FieldInfo&, const Json&)>& commit); void change(const string& label, const std::function<void()>& apply); vector<Entity> selectionRoots() const;
@@ -71,6 +79,7 @@ bool sectionHeader(const char* icon, const char* label, bool* open, bool menu, b
 string pretty(string_view camelCase); // "castShadows" -> "Cast shadows"
 bool matches(string_view text, string_view filter); // case-insensitive
 f32 px(f32 v);       // design units to pixels
+void logo(ImDrawList* d, ImVec2 center, f32 radius); // main.cpp
 float4 toSrgb(float4 c); float4 toLinear(float4 c);
 Image materialPreview(const MaterialDesc& d, u32 size); Image modelPreview(const string& path, u32 size); // CPU-made thumbnails
 } // namespace core::editor

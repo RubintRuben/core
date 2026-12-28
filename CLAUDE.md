@@ -7,7 +7,7 @@ Ray traced game engine for Windows (C++20, D3D12, HLSL 6.6). Everything can be d
 ## Work loop
 
 ```
-core.cmd new MyGame                        project in <user>/CoreProjects/MyGame (or give a folder)
+core.cmd new MyGame [--template first-person]   project in <user>/CoreProjects/MyGame (or give a folder); templates: starter first-person platformer-2d empty
 core.cmd do MyGame file.txt [--size 1280x720]   runs a file of commands without a window; also: do MyGame "cmd; cmd"
 core.cmd ctl "cmd; cmd"                    the same commands in the running editor or game
 core.cmd code MyGame                       compiles src/, prints only errors
@@ -52,7 +52,7 @@ Metres, seconds, kilograms, degrees. Right handed, +Y up, -Z forward, +X right. 
 ## Files
 
 ```
-project.json     name, startScene, window {width,height,fullscreen,vsync}, render {RenderSettings}, input {action: "Space PadA"}, include [extra files for the package]
+project.json     name, startScene, window {width,height,fullscreen,vsync}, render {RenderSettings}, input {action: "Space PadA"}, include [extra files for the package], icon (a picture), package {dlss,rayReconstruction,fsr,zip: true/false}
 scenes/*.scene   {"core":1,"entities":[{"id":1,"name":"Box","position":[0,1,0],"rotation":[0,45,0],"scale":[1,1,1],"components":{"MeshRenderer":{"model":"assets/a.glb"}},"children":[...]}]}
 *.prefab         one entity in the same form                 prefab.save Box assets/box.prefab · spawn assets/box.prefab 0,1,0
 *.mat            {"baseColor":[r,g,b,a],"roughness":.5,"metallic":0,"baseTexture":"assets/a.png",...}      schema Material

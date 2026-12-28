@@ -54,6 +54,11 @@ Window::Window(const WindowDesc& d) {
     RAWINPUTDEVICE rid{1, 2, 0, hw}; RegisterRawInputDevices(&rid, 1, sizeof rid); DragAcceptFiles(hw, TRUE); if (d.visible) ShowWindow(hw, d.maximized ? SW_MAXIMIZE : SW_SHOW); RECT c; GetClientRect(hw, &c); m_w = max(LONG(1), c.right); m_h = max(LONG(1), c.bottom); if (d.fullscreen) setFullscreen(true);
 }
 Window::~Window() { if (m_hwnd) { SetWindowLongPtrW(HWND(m_hwnd), GWLP_USERDATA, 0); DestroyWindow(HWND(m_hwnd)); } }
+void Window::setSize(u32 w, u32 h) {
+    HWND q = HWND(m_hwnd); if (m_fullscreen) setFullscreen(false); if (IsZoomed(q)) ShowWindow(q, SW_RESTORE); MONITORINFO mi{sizeof mi}; GetMonitorInfoW(MonitorFromWindow(q, MONITOR_DEFAULTTONEAREST), &mi); const RECT& a = mi.rcWork; const f32 s = dpiScale(); RECT r{0, 0, LONG(f32(w) * s), LONG(f32(h) * s)}; AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(q));
+    const int x = min(int(r.right - r.left), int(a.right - a.left)), y = min(int(r.bottom - r.top), int(a.bottom - a.top)); SetWindowPos(q, nullptr, a.left + (a.right - a.left - x) / 2, a.top + (a.bottom - a.top - y) / 2, x, y, SWP_NOZORDER);
+}
+void Window::maximize() { ShowWindow(HWND(m_hwnd), SW_MAXIMIZE); } bool Window::maximized() const { return IsZoomed(HWND(m_hwnd)); }
 void Window::show() { ShowWindow(HWND(m_hwnd), SW_SHOW); }
 bool Window::pump() {
     MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) m_open = false; TranslateMessage(&m); DispatchMessageW(&m); }

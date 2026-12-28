@@ -1,0 +1,25 @@
+{
+  "core": 1,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Environment",
+      "components": {
+        "Environment": {},
+        "PostProcess": {}
+      }
+    },
+    {
+      "id": 2,
+      "name": "Camera",
+      "position": [
+        0,
+        1.7,
+        6
+      ],
+      "components": {
+        "Camera": {}
+      }
+    }
+  ]
+}

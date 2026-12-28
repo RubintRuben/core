@@ -1,0 +1,10 @@
+{
+  "name": "Empty",
+  "startScene": "scenes/main.scene",
+  "window": {
+    "width": 1600,
+    "height": 900,
+    "fullscreen": false,
+    "vsync": true
+  }
+}

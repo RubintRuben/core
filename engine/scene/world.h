@@ -66,6 +66,7 @@ public:
     vector<Entity> takeDirty();       // component or structure changes since the last call (renderer)
     vector<Entity> takePhysicsDirty(); // the same for physics, collected while playing
     vector<Entity> takeMoved() { return std::exchange(m_moved, {}); } // matrices that changed since the last call; for the renderer
+    vector<Entity> takeShifted() { return std::exchange(m_shifted, {}); } // the same for physics, collected while playing
     u32 generation() const { return m_generation; } // bumps when another scene takes the place of this one
     u64 revision() const { return m_revision; } // bumps on every change
 
@@ -77,7 +78,7 @@ private:
     Pool* pool(u32 type) const { return type < m_pools.size() ? m_pools[type] : nullptr; }
     void destroyNow(Entity e); void markMoved(u32 index); void unlink(Entity e);
     vector<u16> m_gen; vector<u8> m_alive, m_visible, m_moveMark, m_dirtyMark, m_idle; void flushKill(); vector<u32> m_free, m_stable; vector<Entity> m_order; vector<string> m_names; vector<Transform> m_local; vector<mat4> m_world; vector<Entity> m_parent; vector<vector<Entity>> m_children; vector<Pool*> m_pools;
-    vector<u32> m_moveQueue; vector<Entity> m_moved, m_dirty, m_physicsDirty, m_kill; hash_map<u32, u32> m_byStable; u32 m_count = 0, m_nextStable = 1, m_iterating = 0; u64 m_revision = 1; bool m_playing = false; struct Missing { Entity owner; u32 type; string field, name; bool told; }; vector<Missing> m_missing; Entity refer(u32 id, Entity owner, u32 type, const FieldInfo& f); void named(Entity e); vector<std::pair<Entity, u32>> m_pendingStart; u32 m_generation = 0;
+    vector<u32> m_moveQueue; vector<Entity> m_moved, m_shifted, m_dirty, m_physicsDirty, m_kill; hash_map<u32, u32> m_byStable; u32 m_count = 0, m_nextStable = 1, m_iterating = 0; u64 m_revision = 1; bool m_playing = false; struct Missing { Entity owner; u32 type; string field, name; bool told; }; vector<Missing> m_missing; Entity refer(u32 id, Entity owner, u32 type, const FieldInfo& f); void named(Entity e); vector<std::pair<Entity, u32>> m_pendingStart; u32 m_generation = 0;
 };
 template <> struct detail::TypeName<Transform> { static const char* get() { return "Transform"; } };
 } // namespace core

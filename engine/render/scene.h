@@ -22,7 +22,7 @@ public:
     AABB bounds(Entity e);                      // world space, with children; invalid when nothing is rendered
     bool nodeMatrix(Entity e, string_view node, mat4& world); // animated node or bone, for attachments
     bool changed() const { return m_changed; }  // anything visible changed in the last update (resets the reference path tracer)
-    bool accelReady() const;                    // every requested BLAS is built
+    bool accelReady() const; u32 accelLeft() const;                    // every requested BLAS is built
     bool pose(Entity e, const ModelData*& m, Pose& out) const; // as last drawn
     void setRays(bool on); // off: no acceleration structures, for the mode without rays
     span<const gpu::Light> lights() const { return m_lights; } bool glass() const { return m_glass; } void setGlow(bool on) { if (on != m_glow) m_glow = on, m_lightsDirty = true; } /* glowing meshes are lamps too, but only rays can sample them */ bool panes() const { return m_panes; }

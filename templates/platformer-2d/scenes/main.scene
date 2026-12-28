@@ -1,0 +1,421 @@
+{
+  "core": 1,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Environment",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "components": {
+        "Environment": {},
+        "PostProcess": {}
+      }
+    },
+    {
+      "id": 2,
+      "name": "Camera",
+      "position": [
+        0,
+        0,
+        10
+      ],
+      "components": {
+        "Camera2D": {
+          "size": 11,
+          "follow": "Hero",
+          "ambient": [
+            0.42,
+            0.44,
+            0.6
+          ],
+          "gi": true,
+          "bounds": [
+            0,
+            -10,
+            46,
+            2
+          ]
+        }
+      }
+    },
+    {
+      "id": 3,
+      "name": "Level",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "components": {
+        "Tilemap": {
+          "rows": [
+            "#                                            #",
+            "#                                            #",
+            "#                                   ##       #",
+            "#                 ##                         #",
+            "#          ###          ###    ##        ##  #",
+            "#                                            #",
+            "#    ##        ##                  ###       #",
+            "#                      ##                    #",
+            "##############  #################  ###########",
+            "##############  #################  ###########"
+          ],
+          "tiles": {
+            "#": [
+              0.46,
+              0.4,
+              0.58
+            ]
+          },
+          "solid": "#",
+          "tileSize": 1
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "Hero",
+      "position": [
+        3,
+        -6.5,
+        0
+      ],
+      "components": {
+        "Sprite": {
+          "size": [
+            0.8,
+            1.2
+          ],
+          "color": [
+            0.95,
+            0.35,
+            0.2
+          ],
+          "order": 5
+        },
+        "Collider": {
+          "shape": "Box",
+          "size": [
+            0.8,
+            1.2,
+            1
+          ]
+        },
+        "RigidBody": {
+          "plane2D": true,
+          "lockRotation": true,
+          "friction": 0
+        },
+        "Runner": {}
+      }
+    },
+    {
+      "id": 5,
+      "name": "Coin 1",
+      "position": [
+        6.5,
+        -5.2,
+        0
+      ],
+      "components": {
+        "Sprite": {
+          "size": [
+            0.42,
+            0.42
+          ],
+          "color": [
+            1,
+            0.8,
+            0.15
+          ],
+          "emissive": 2.5,
+          "order": 3
+        },
+        "Coin": {}
+      }
+    },
+    {
+      "id": 6,
+      "name": "Coin 2",
+      "position": [
+        11.5,
+        -3.2,
+        0
+      ],
+      "components": {
+        "Sprite": {
+          "size": [
+            0.42,
+            0.42
+          ],
+          "color": [
+            1,
+            0.8,
+            0.15
+          ],
+          "emissive": 2.5,
+          "order": 3
+        },
+        "Coin": {}
+      }
+    },
+    {
+      "id": 7,
+      "name": "Coin 3",
+      "position": [
+        16,
+        -5.2,
+        0
+      ],
+      "components": {
+        "Sprite": {
+          "size": [
+            0.42,
+            0.42
+          ],
+          "color": [
+            1,
+            0.8,
+            0.15
+          ],
+          "emissive": 2.5,
+          "order": 3
+        },
+        "Coin": {}
+      }
+    },
+    {
+      "id": 8,
+      "name": "Coin 4",
+      "position": [
+        18.9,
+        -2.2,
+        0
+      ],
+      "components": {
+        "Sprite": {
+          "size": [
+            0.42,
+            0.42
+          ],
+          "color": [
+            1,
+            0.8,
+            0.15
+          ],
+          "emissive": 2.5,
+          "order": 3
+        },
+        "Coin": {}
+      }
+    },
+    {
+      "id": 9,
+      "name": "Coin 5",
+      "position": [
+        24.8,
+        -3.2,
+        0
+      ],
+      "components": {
+        "Sprite": {
+          "size": [
+            0.42,
+            0.42
+          ],
+          "color": [
+            1,
+            0.8,
+            0.15
+          ],
+          "emissive": 2.5,
+          "order": 3
+        },
+        "Coin": {}
+      }
+    },
+    {
+      "id": 10,
+      "name": "Coin 6",
+      "position": [
+        31.9,
+        -3.2,
+        0
+      ],
+      "components": {
+        "Sprite": {
+          "size": [
+            0.42,
+            0.42
+          ],
+          "color": [
+            1,
+            0.8,
+            0.15
+          ],
+          "emissive": 2.5,
+          "order": 3
+        },
+        "Coin": {}
+      }
+    },
+    {
+      "id": 11,
+      "name": "Coin 7",
+      "position": [
+        36.9,
+        -1.2,
+        0
+      ],
+      "components": {
+        "Sprite": {
+          "size": [
+            0.42,
+            0.42
+          ],
+          "color": [
+            1,
+            0.8,
+            0.15
+          ],
+          "emissive": 2.5,
+          "order": 3
+        },
+        "Coin": {}
+      }
+    },
+    {
+      "id": 12,
+      "name": "Coin 8",
+      "position": [
+        36.5,
+        -5.2,
+        0
+      ],
+      "components": {
+        "Sprite": {
+          "size": [
+            0.42,
+            0.42
+          ],
+          "color": [
+            1,
+            0.8,
+            0.15
+          ],
+          "emissive": 2.5,
+          "order": 3
+        },
+        "Coin": {}
+      }
+    },
+    {
+      "id": 13,
+      "name": "Coin 9",
+      "position": [
+        42.5,
+        -3.2,
+        0
+      ],
+      "components": {
+        "Sprite": {
+          "size": [
+            0.42,
+            0.42
+          ],
+          "color": [
+            1,
+            0.8,
+            0.15
+          ],
+          "emissive": 2.5,
+          "order": 3
+        },
+        "Coin": {}
+      }
+    },
+    {
+      "id": 14,
+      "name": "Lamp 1",
+      "position": [
+        8,
+        -2.5,
+        0
+      ],
+      "components": {
+        "Light2D": {
+          "color": [
+            1,
+            0.72,
+            0.4
+          ],
+          "radius": 11,
+          "intensity": 2.4
+        }
+      }
+    },
+    {
+      "id": 15,
+      "name": "Lamp 2",
+      "position": [
+        20,
+        -1.5,
+        0
+      ],
+      "components": {
+        "Light2D": {
+          "color": [
+            0.5,
+            0.7,
+            1
+          ],
+          "radius": 11,
+          "intensity": 2.4
+        }
+      }
+    },
+    {
+      "id": 16,
+      "name": "Lamp 3",
+      "position": [
+        33,
+        -2.5,
+        0
+      ],
+      "components": {
+        "Light2D": {
+          "color": [
+            1,
+            0.5,
+            0.6
+          ],
+          "radius": 11,
+          "intensity": 2.4
+        }
+      }
+    },
+    {
+      "id": 17,
+      "name": "Lamp 4",
+      "position": [
+        43,
+        -1.5,
+        0
+      ],
+      "components": {
+        "Light2D": {
+          "color": [
+            1,
+            0.85,
+            0.5
+          ],
+          "radius": 11,
+          "intensity": 2.4
+        }
+      }
+    }
+  ]
+}

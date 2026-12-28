@@ -21,6 +21,8 @@ CORE_API bool recycle(string_view path); // moves to the Windows recycle bin
 CORE_API bool readFile(string_view path, vector<u8>& out);
 CORE_API bool readText(string_view path, string& out);
 CORE_API bool writeFile(string_view path, const void* data, size_t size); // atomic: writes a temp file, then renames
+CORE_API vector<u8> pack(span<const u8> data); // small, for files of finished games; readFile and readText unpack such files by themselves
+CORE_API bool unpack(vector<u8>& data); // false = damaged; anything that was not packed stays as it is
 inline bool writeText(string_view path, string_view text) { return writeFile(path, text.data(), text.size()); }
 
 struct Entry { string name; string path; bool directory; u64 size; u64 mtime; };

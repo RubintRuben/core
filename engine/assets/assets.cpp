@@ -16,9 +16,9 @@ struct TextureResult { TextureAsset* asset; bool ok; string error; rhi::Texture 
 struct Live { u32 w = 0, h = 0, size = 8; vector<u8> px; bool fresh = false; }; // textures that code changes every frame
 struct Manager {
     hash_map<TextureAsset*, Live> live; Config cfg; Json manifest; hash_map<string, std::unique_ptr<ModelAsset>> models; hash_map<string, std::unique_ptr<TextureAsset>> textures; hash_map<string, std::unique_ptr<MaterialAsset>> materials; f64 now = 0; std::atomic<u32> textureLimit{0}; bool binding = false; vector<std::unique_ptr<MaterialAsset>> embedded;
-    std::mutex mutex; vector<ModelResult> doneModels; vector<TextureResult> doneTextures; std::atomic<u32> inFlight{0}; vector<ModelAsset*> changed; std::shared_mutex heavyMutex; std::mutex cookMutex[16]; // small files import side by side, big ones alone so that memory stays bounded
+    std::mutex mutex; vector<ModelResult> doneModels; vector<TextureResult> doneTextures; std::atomic<u32> inFlight{0}; string importing; f64 importStart = 0; vector<ModelAsset*> changed; std::shared_mutex heavyMutex; std::mutex cookMutex[16]; // small files import side by side, big ones alone so that memory stays bounded
 } m;
-constexpr u32 kImportVersion = 13, kBuiltinVersion = 4; // the second for core: models
+constexpr u32 kImportVersion = 14, kBuiltinVersion = 4; // the second for core: models
 
 string cookedModelPath(const string& path) {
     if (m.cfg.packaged) { const string& h = m.manifest["models"][path].str(); return h.empty() ? "" : fs::join(m.cfg.cacheDir, h + ".cmodel"); }
@@ -40,10 +40,11 @@ static void applyImportSettings(const string& src, ImportScene& s) {
 static vector<std::pair<string, u64>> readFileList(const string& cooked) { vector<std::pair<string, u64>> v; string t; if (!fs::readText(cooked + ".files", t)) return v; if (Json j = Json::parse(t); j.isObject()) for (size_t i = 0; i < j.size(); i++) v.push_back({j.keys()[i], strtoull(j.items()[i].str().c_str(), nullptr, 16)}); return v; }
 static bool filesUnchanged(const vector<std::pair<string, u64>>& v) { for (auto& [f, t] : v) if (fs::modifiedTime(f) != t) return false; return true; }
 static bool cookedModelValid(const string& file) { return fs::exists(file) && (m.cfg.packaged || filesUnchanged(readFileList(file))); }
+static void note(const string& path) { if (path.rfind("core:", 0) == 0) return; std::lock_guard l(m.mutex); m.importing = path; m.importStart = timeSeconds(); }
 bool ensureCookedModel(const string& path, string& file, string& error) {
     file = cookedModelPath(path); if (file.empty()) { error = "not part of this build: " + path; return false; } if (cookedModelValid(file)) return true; if (m.cfg.packaged) { error = "missing " + file; return false; }
     const bool heavy = path.rfind("core:", 0) != 0 && fs::fileSize(sourcePath(path)) > (48ull << 20); std::unique_lock big(m.heavyMutex, std::defer_lock); std::shared_lock small_(m.heavyMutex, std::defer_lock); if (heavy) big.lock(); else small_.lock();
-    std::lock_guard l(m.cookMutex[hashString(file) % 16]); if (cookedModelValid(file)) return true; f64 t = timeSeconds(); ImportScene s; ModelData d;
+    std::lock_guard l(m.cookMutex[hashString(file) % 16]); if (cookedModelValid(file)) return true; f64 t = timeSeconds(); note(path); ImportScene s; ModelData d;
     if (path.rfind("core:", 0) == 0) { if (!makePrimitive(path.substr(5), s)) { error = "unknown primitive " + path; return false; } }
     else { string src = sourcePath(path); if (!fs::exists(src)) { error = "file not found: " + path; return false; } if (!importScene(src, s, error)) { if (error.empty()) error = "import failed: " + path; return false; } applyImportSettings(src, s); if (fs::extension(src) == ".obj") s.files.push_back(fs::join(fs::parent(src), fs::stem(src) + ".mtl")); for (auto& x : s.textures) if (!x.path.empty()) s.files.push_back(x.path); }
     Json list = Json::object(); for (auto& f : s.files) list.set(f, format("%llx", fs::modifiedTime(f)));
@@ -52,7 +53,7 @@ bool ensureCookedModel(const string& path, string& file, string& error) {
 }
 bool ensureCookedTexture(const string& path, TextureUsage u, string& file, string& error) {
     file = cookedTexturePath(path, u); if (file.empty()) { error = "not part of this build: " + path; return false; } if (fs::exists(file)) return true; if (m.cfg.packaged || path[0] == '@') { error = "missing cooked texture " + path; return false; }
-    Image img; if (!loadImage(sourcePath(path), img, error, true)) return false; vector<u8> b = cookTexture(img, u); if (!fs::writeFile(file, b.data(), b.size())) { error = "cannot write " + file; return false; } return true;
+    note(path); Image img; if (!loadImage(sourcePath(path), img, error, true)) return false; vector<u8> b = cookTexture(img, u); if (!fs::writeFile(file, b.data(), b.size())) { error = "cannot write " + file; return false; } return true;
 }
 bool uploadTexture(span<const u8> file, const string& name, TextureResult& r) {
     if (file.size() < sizeof(TextureHeader)) { r.error = "damaged texture " + name; return false; } memcpy(&r.header, file.data(), sizeof r.header); const TextureHeader& h = r.header; if (h.magic != kTextureMagic) { r.error = "not a cooked texture: " + name; return false; }
@@ -71,7 +72,8 @@ void loadModelAsync(ModelAsset* a) {
 }
 void loadTextureAsync(TextureAsset* a) {
     m.inFlight++; string path = a->path; TextureUsage u = a->usage; const u32 limit = a->exact ? 0 : m.textureLimit.load(); if (path[0] != '@') a->sourceTime = fs::modifiedTime(sourcePath(path));
-    jobs::background([a, path, u, limit] { TextureResult r{a, false}; r.limit = limit; if (video::isVideo(path)) { r.ok = video::open(path, r.tex, r.ticket, r.error); std::lock_guard l(m.mutex); m.doneTextures.push_back(std::move(r)); return; } string file; if (ensureCookedTexture(path, u, file, r.error)) { fs::MappedFile f; if (f.open(file)) r.ok = uploadTexture({f.data(), f.size()}, path, r); else r.error = "cannot open " + file; } std::lock_guard l(m.mutex); m.doneTextures.push_back(std::move(r)); });
+    jobs::background([a, path, u, limit] { TextureResult r{a, false}; r.limit = limit; if (video::isVideo(path)) { r.ok = video::open(path, r.tex, r.ticket, r.error); std::lock_guard l(m.mutex); m.doneTextures.push_back(std::move(r)); return; } string file; if (ensureCookedTexture(path, u, file, r.error)) { fs::MappedFile f; if (f.open(file)) { u32 magic = 0; if (f.size() > 4) memcpy(&magic, f.data(), 4); if (magic == kTextureMagic) r.ok = uploadTexture({f.data(), f.size()}, path, r); else { // a finished game: packed, or a picture that becomes a texture now
+        f.close(); vector<u8> b; Image img; if (!fs::readFile(file, b)) r.error = "damaged texture " + path; else if (b.size() > 4 && !memcmp(b.data(), &kTextureMagic, 4)) r.ok = uploadTexture(b, path, r); else if (decodeImage(b, ".jpg", img, r.error)) r.ok = uploadTexture(cookTexture(img, u, 4096, true), path, r); } } else r.error = "cannot open " + file; } std::lock_guard l(m.mutex); m.doneTextures.push_back(std::move(r)); });
 }
 void uploadMaterial(MaterialAsset* a) {
     const MaterialDesc& d = a->desc; gpu::Material g{}; g.baseColor = d.baseColor; float3 e = d.emissive * (d.emissiveStrength / 1000.f); /* authored in nits */ g.emissiveR = e.x; g.emissiveG = e.y; g.emissiveB = e.z; g.alphaCutoff = d.alphaCutoff; g.metallic = d.metallic; g.roughness = d.roughness; g.normalScale = d.normalScale; g.transmission = d.transmission;
@@ -88,7 +90,7 @@ void uploadMaterial(MaterialAsset* a) {
 void bindMaterial(MaterialAsset* a) { struct Guard { bool was = std::exchange(m.binding, true); ~Guard() { m.binding = was; } } guard; a->asleep = false; const string* p[4] = {&a->desc.baseTexture, &a->desc.normalTexture, &a->desc.ormTexture, &a->desc.emissiveTexture}; const TextureUsage u[4] = {TextureUsage::Color, TextureUsage::Normal, TextureUsage::Linear, TextureUsage::Color}; for (int i = 0; i < 4; i++) a->textures[i] = p[i]->empty() ? nullptr : texture(*p[i], u[i]);
     a->extra.clear(); if (!a->desc.shader.empty()) for (auto& q : custom::get(a->desc.shader)->params) if (q.type >= custom::Type::Texture) { const string t = a->desc.params.has(q.name) ? a->desc.params[q.name].str() : q.def.str(); a->extra.push_back(t.empty() ? nullptr : texture(t, q.type == custom::Type::Texture ? TextureUsage::Color : q.type == custom::Type::NormalMap ? TextureUsage::Normal : TextureUsage::Linear)); } uploadMaterial(a); }
 void releaseModelGpu(ModelAsset* a) {
-    for (size_t i = 0; i < a->lods.size(); i++) for (auto& l : a->lods[i]) { if (l.blas.va) releaseBlas(l.blas); g_meshes.free(l.mesh, 1); } for (auto [at, n] : a->geometryRanges) g_geometries.free(at, n);
+    for (size_t i = 0; i < a->lods.size(); i++) for (auto& l : a->lods[i]) { if (l.blas.va) releaseBlas(l.blas); g_meshes.free(l.mesh, 1); if (l.shadow != ~0u) g_meshes.free(l.shadow, 1); } for (auto [at, n] : a->geometryRanges) g_geometries.free(at, n);
     for (MaterialAsset* q : a->materials) { g_materials.free(q->id, 1); std::erase_if(m.embedded, [&](auto& p) { return p.get() == q; }); } a->lods.clear(); a->geometryRanges.clear(); a->materials.clear(); rhi::destroy(a->buffer);
 }
 void publish(ModelResult& r) {
@@ -98,7 +100,7 @@ void publish(ModelResult& r) {
     for (auto& me : a->data.meshes) {
         u32 base = g_geometries.alloc(u32(me.geometries.size())); a->geometryRanges.push_back({base, u32(me.geometries.size())});
         for (u32 i = 0; i < me.geometries.size(); i++) { auto& s = me.geometries[i]; gpu::Geometry g{}; g.vertexBuffer = g.indexBuffer = a->buffer.srv; g.positionOffset = s.positionOffset; g.attribOffset = s.attribOffset; g.prevPositionOffset = NO_INDEX; g.indexOffset = s.indexOffset; g.submesh = s.submesh; g.triangleCount = s.indexCount / 3; g.loose = s.loose; g.material = a->materials[min<size_t>(s.material, a->materials.size() - 1)]->id; g_geometries.edit(base + i) = g; }
-        vector<ModelLodGpu> lods; for (auto& l : me.lods) { ModelLodGpu q; q.mesh = g_meshes.alloc(1); gpu::Mesh g{}; g.sphere = me.sphere; g.buffer = a->buffer.srv; g.meshletOffset = l.meshletOffset; g.meshletCount = l.meshletCount; g.meshletVertexOffset = l.meshletVertexOffset; g.meshletTriangleOffset = l.meshletTriangleOffset; g.geometryOffset = base + l.firstGeometry; g.rayGeometryOffset = base + me.lods[me.rayLod(u32(lods.size()))].firstGeometry; g.geometryCount = l.geometryCount; g_meshes.edit(q.mesh) = g; lods.push_back(q); } for (u32 l = 0; l < lods.size(); l++) { const u32 r = me.rayLod(l); g_meshes.edit(lods[l].mesh).shadowMesh = r != l ? lods[r].mesh : NO_INDEX; } a->lods.push_back(std::move(lods));
+        vector<ModelLodGpu> lods; auto mesh = [&](const ModelLod& l, const ModelLod& ray, u32 shadow) { const u32 id = g_meshes.alloc(1); gpu::Mesh g{}; g.sphere = me.sphere; g.buffer = a->buffer.srv; g.meshletOffset = l.meshletOffset; g.meshletCount = l.meshletCount; g.meshletVertexOffset = l.meshletVertexOffset; g.meshletTriangleOffset = l.meshletTriangleOffset; g.geometryOffset = base + l.firstGeometry; g.rayGeometryOffset = base + ray.firstGeometry; g.geometryCount = l.geometryCount; g.shadowMesh = shadow; g_meshes.edit(id) = g; return id; }; for (u32 l = 0; l < me.lods.size(); l++) { ModelLodGpu q; if (!me.rays.empty()) q.shadow = mesh(me.rays[l], me.rays[l], NO_INDEX); q.mesh = mesh(me.lods[l], me.ray(l), q.shadow); lods.push_back(q); } a->lods.push_back(std::move(lods));
     }
     a->state = AssetState::Ready; a->asleep = false; a->version++; m.changed.push_back(a);
 }
@@ -158,6 +160,7 @@ void pump() {
     custom::update(false); for (auto& r : dm) { publish(r); m.inFlight--; } for (auto& r : dt) { publish(r); m.inFlight--; }
 }
 u32 pending() { return m.inFlight + custom::pending(); }
+string importing() { std::lock_guard l(m.mutex); return m.inFlight && timeSeconds() - m.importStart < 20 ? m.importing : string(); }
 void waitAll() { while (m.inFlight) { rhi::flushUploads(); pump(); if (m.inFlight) std::this_thread::sleep_for(std::chrono::milliseconds(1)); } }
 static u64 bytesOf(const rhi::Texture& t) { if (!t) return 0; u64 n = 0; const bool bc = rhi::isBlockCompressed(t.format); for (u32 i = 0; i < t.mips; i++) { u32 w = max(t.width >> i, 1u), h = max(t.height >> i, 1u); if (bc) { w = (w + 3) / 4; h = (h + 3) / 4; } n += u64(w) * h * rhi::bytesPerBlock(t.format); } return n; }
 MemoryUse memoryUse() { MemoryUse r; r.textureLimit = m.textureLimit; for (auto& [k, a] : m.models) if (a->asleep) r.asleep++; else if (a->state == AssetState::Ready) { r.modelCount++; r.models += a->buffer.size; } for (auto& [k, a] : m.textures) if (a->asleep) r.asleep++; else if (a->state == AssetState::Ready) { r.textureCount++; r.textures += bytesOf(a->tex); } return r; }
@@ -183,12 +186,19 @@ bool readGeometry(string_view p, ModelData& out) { string file, e; if (!ensureCo
 const char* kindOf(string_view p) {
     string e = fs::extension(p); if (p.rfind("core:", 0) == 0 || isModelExtension(e)) return "model"; if (e == ".mat") return "material"; if (e == ".hlsl") return "shader"; if (e == ".terrain") return "terrain"; if (e == ".scene") return "scene"; if (isImageExtension(e)) return "texture"; if (video::isVideo(p)) return "video"; if (e == ".wav" || e == ".mp3" || e == ".flac" || e == ".ogg") return "audio"; return "";
 }
-bool package(const vector<string>& models, const vector<std::pair<string, TextureUsage>>& textures, const string& out, string& err) {
-    Json jm = Json::object(), jt = Json::object(); hash_map<string, bool> files; string cooked = fs::join(out, "cooked"); fs::createDirectories(fs::join(cooked, "textures"));
-    auto copyTex = [&](const string& p) { if (files[p]) return true; files[p] = true; return fs::copyFile(p, fs::join(cooked, "textures/" + fs::fileName(p))); };
-    for (auto& p : models) { string f; if (p.rfind("mem:", 0) == 0) continue; if (!ensureCookedModel(p, f, err)) { err = p + ": " + err; return false; } ModelData d; if (!readModel(f, d)) { err = "cannot read " + f; return false; } for (auto& q : d.materials) for (auto* t : {&q.baseTexture, &q.normalTexture, &q.ormTexture, &q.emissiveTexture}) if (!t->empty() && !copyTex(cookedTexturePath(*t, TextureUsage::Color))) { err = "cannot copy a texture of " + p; return false; } jm.set(p, fs::stem(f)); if (!fs::copyFile(f, fs::join(cooked, fs::fileName(f)))) { err = "cannot copy " + f; return false; } }
-    for (auto& [p, u] : textures) { string f; if (p.rfind("mem:", 0) == 0) continue; if (!ensureCookedTexture(p, u, f, err)) { err = p + ": " + err; return false; } jt.set(format("%s|%d", p.c_str(), int(u)), fs::stem(f)); if (!copyTex(f)) { err = "cannot copy " + f; return false; } }
-    Json j = Json::object(); j.set("models", jm).set("textures", jt).set("shaders", custom::package()); return j.save(fs::join(out, "manifest.json"));
+// Everything a finished game needs, as small as it gets. The packed forms stay in the cache of the project, so that the next build is quick
+vector<PackJob> package(const vector<string>& models, const vector<std::pair<string, TextureUsage>>& textures, const string& out, std::shared_ptr<PackResult> r) {
+    vector<PackJob> jobs; const string cooked = fs::join(out, "cooked"), cache = fs::join(m.cfg.cacheDir, "small"); fs::createDirectories(fs::join(cooked, "textures")); fs::createDirectories(cache);
+    auto addTexture = [=](const string& file, const string& source, TextureUsage u, string& err) { // once each
+        const string name = fs::fileName(file), to = fs::join(cooked, "textures/" + name), kept = fs::join(cache, name); { std::lock_guard l(r->mutex); if (!r->files.insert(to).second) return true; }
+        if (!fs::exists(kept)) { vector<u8> b; if (!fs::readFile(file, b) || b.size() < sizeof(TextureHeader)) { err = "cannot read " + file; return false; } const vector<u8> s = smallTexture(source, u, b); if (!fs::writeFile(kept, s.data(), s.size())) { err = "cannot write " + kept; return false; } } if (!fs::copyFile(kept, to)) { err = "cannot write " + to; return false; } return true;
+    };
+    for (auto& p : models) if (p.rfind("mem:", 0) != 0) jobs.push_back({p, [=](string& err) {
+        string f; if (!ensureCookedModel(p, f, err)) return false; ModelData d; if (!readModel(f, d)) { err = "cannot read " + f; return false; } for (auto& q : d.materials) for (auto* t : {&q.baseTexture, &q.normalTexture, &q.ormTexture, &q.emissiveTexture}) if (!t->empty() && !addTexture(cookedTexturePath(*t, TextureUsage::Color), "", TextureUsage::Color, err)) return false;
+        const string kept = fs::join(cache, fs::fileName(f)); if (!fs::exists(kept)) { vector<u8> b; if (!fs::readFile(f, b)) return false; const vector<u8> s = fs::pack(b); if (!fs::writeFile(kept, s.data(), s.size())) return false; } if (!fs::copyFile(kept, fs::join(cooked, fs::fileName(f)))) return false; std::lock_guard l(r->mutex); r->models.set(p, fs::stem(f)); return true; }, .1f + f32(fs::fileSize(cookedModelPath(p))) / 4e7f});
+    for (auto& [p, u] : textures) if (p.rfind("mem:", 0) != 0) jobs.push_back({p, [=, p = p, u = u](string& err) { string f; if (!ensureCookedTexture(p, u, f, err) || !addTexture(f, sourcePath(p), u, err)) return false; std::lock_guard l(r->mutex); r->textures.set(format("%s|%d", p.c_str(), int(u)), fs::stem(f)); return true; }});
+    return jobs;
 }
+bool packageEnd(const string& out, const PackResult& r) { Json j = Json::object(); j.set("models", r.models).set("textures", r.textures).set("shaders", custom::package()); return j.save(fs::join(out, "manifest.json")); }
 void syncTables(rhi::Cmd& c) { g_meshes.sync(c); g_geometries.sync(c); g_materials.sync(c); if (!g_params.empty()) g_params.sync(c); }
 } // namespace core::assets

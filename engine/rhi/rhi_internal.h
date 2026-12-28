@@ -25,7 +25,7 @@ struct State {
     ComPtr<ID3D12GraphicsCommandList7> list; Cmd cmd; Frame frames[kFrames]; u64 frame = 0; bool inFrame = false;
     DescriptorAllocator views, rtvs, dsvs, clearViews; // clearViews: CPU-only heap needed by ClearUnorderedAccessView
     ComPtr<ID3D12RootSignature> root; ComPtr<ID3D12CommandSignature> sigDispatch, sigMesh;
-    ComPtr<IDXGISwapChain4> swap; HANDLE swapWait = nullptr; Texture back[3]; u32 backCount = 3; bool vsync = true, tearing = false;
+    ComPtr<IDXGISwapChain4> swap; HANDLE swapWait = nullptr; Texture back[3]; u32 backCount = 3; bool vsync = true, tearing = false, waited = false; struct Pace { f64 period = 0; f32 step[64]{}, uneven = 0; u32 count = 0, refresh = 0; u64 time = 0; u32 at = 0; u32 interval = 1; f32 late = 0, slow = 0; f64 calm = 0, retry = 2, changed = 0, nominal = 0; } pace;
     u64 tsFreq = 1; vector<TimerResult> timers; f32 gpuMs = 0, gpuBest = 1e9f; vector<u32> timerStack;
     std::mutex garbageMutex;
 };

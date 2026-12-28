@@ -1,0 +1,1301 @@
+{
+  "core": 1,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Environment",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "components": {
+        "Environment": {
+          "sunAzimuth": 140,
+          "sunElevation": 34
+        },
+        "PostProcess": {}
+      }
+    },
+    {
+      "id": 3,
+      "name": "Player",
+      "position": [
+        0,
+        0,
+        9
+      ],
+      "components": {
+        "CharacterController": {
+          "height": 1.8,
+          "radius": 0.3
+        },
+        "FirstPerson": {}
+      },
+      "children": [
+        {
+          "id": 2,
+          "name": "Camera",
+          "position": [
+            0,
+            1.65,
+            0
+          ],
+          "components": {
+            "Camera": {
+              "fov": 70
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Ground",
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "scale": [
+        60,
+        1,
+        60
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/ground.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 5,
+      "name": "Wall back",
+      "position": [
+        0,
+        1.6,
+        -8
+      ],
+      "scale": [
+        12,
+        3.2,
+        0.25
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wall.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 6,
+      "name": "Wall left",
+      "position": [
+        -6,
+        1.6,
+        -4
+      ],
+      "scale": [
+        0.25,
+        3.2,
+        8.25
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wall.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 7,
+      "name": "Wall right",
+      "position": [
+        6,
+        1.6,
+        -4
+      ],
+      "scale": [
+        0.25,
+        3.2,
+        8.25
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wall.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 8,
+      "name": "Wall front left",
+      "position": [
+        -3.3,
+        1.6,
+        0
+      ],
+      "scale": [
+        5.4,
+        3.2,
+        0.25
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wall.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 9,
+      "name": "Wall front right",
+      "position": [
+        3.3,
+        1.6,
+        0
+      ],
+      "scale": [
+        5.4,
+        3.2,
+        0.25
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wall.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 10,
+      "name": "Lintel",
+      "position": [
+        0,
+        2.65,
+        0
+      ],
+      "scale": [
+        1.2,
+        1.1,
+        0.25
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wall.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 11,
+      "name": "Roof",
+      "position": [
+        0,
+        3.3000000000000003,
+        -4
+      ],
+      "scale": [
+        12.4,
+        0.2,
+        8.6
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wall.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 13,
+      "name": "Door",
+      "position": [
+        -0.6,
+        0,
+        0
+      ],
+      "components": {
+        "Door": {}
+      },
+      "children": [
+        {
+          "id": 12,
+          "name": "Door leaf",
+          "position": [
+            0.6,
+            1.05,
+            0
+          ],
+          "scale": [
+            1.18,
+            2.08,
+            0.07
+          ],
+          "components": {
+            "MeshRenderer": {
+              "model": "core:cube",
+              "materials": [
+                "assets/materials/wood.mat"
+              ]
+            },
+            "Collider": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "name": "Lamp",
+      "position": [
+        0,
+        2.9,
+        -4
+      ],
+      "scale": [
+        0.18,
+        0.18,
+        0.18
+      ],
+      "components": {
+        "Light": {
+          "intensity": 2600,
+          "color": [
+            1,
+            0.82,
+            0.6
+          ]
+        },
+        "MeshRenderer": {
+          "model": "core:sphere",
+          "materials": [
+            "assets/materials/lamp.mat"
+          ]
+        }
+      }
+    },
+    {
+      "id": 15,
+      "name": "Step 1",
+      "position": [
+        8.0,
+        0.09,
+        4
+      ],
+      "scale": [
+        0.34,
+        0.18,
+        2
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/ground.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 16,
+      "name": "Step 2",
+      "position": [
+        8.32,
+        0.18,
+        4
+      ],
+      "scale": [
+        0.34,
+        0.36,
+        2
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/ground.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 17,
+      "name": "Step 3",
+      "position": [
+        8.64,
+        0.27,
+        4
+      ],
+      "scale": [
+        0.34,
+        0.54,
+        2
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/ground.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 18,
+      "name": "Step 4",
+      "position": [
+        8.96,
+        0.36,
+        4
+      ],
+      "scale": [
+        0.34,
+        0.72,
+        2
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/ground.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 19,
+      "name": "Step 5",
+      "position": [
+        9.28,
+        0.44999999999999996,
+        4
+      ],
+      "scale": [
+        0.34,
+        0.8999999999999999,
+        2
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/ground.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 20,
+      "name": "Step 6",
+      "position": [
+        9.6,
+        0.54,
+        4
+      ],
+      "scale": [
+        0.34,
+        1.08,
+        2
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/ground.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 21,
+      "name": "Step 7",
+      "position": [
+        9.92,
+        0.63,
+        4
+      ],
+      "scale": [
+        0.34,
+        1.26,
+        2
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/ground.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 22,
+      "name": "Step 8",
+      "position": [
+        10.24,
+        0.72,
+        4
+      ],
+      "scale": [
+        0.34,
+        1.44,
+        2
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/ground.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 23,
+      "name": "Platform",
+      "position": [
+        12.6,
+        0.72,
+        4
+      ],
+      "scale": [
+        4.4,
+        1.44,
+        4
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/ground.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 24,
+      "name": "Ramp",
+      "position": [
+        17.2,
+        0.62,
+        4
+      ],
+      "rotation": [
+        0,
+        0,
+        -16
+      ],
+      "scale": [
+        5.2,
+        0.2,
+        3
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/orange.mat"
+          ]
+        },
+        "Collider": {}
+      }
+    },
+    {
+      "id": 25,
+      "name": "Crate 1",
+      "position": [
+        -2,
+        0.5,
+        4
+      ],
+      "rotation": [
+        0,
+        -5,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wood.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 20
+        }
+      }
+    },
+    {
+      "id": 26,
+      "name": "Crate 2",
+      "position": [
+        -3.1,
+        0.5,
+        4.2
+      ],
+      "rotation": [
+        0,
+        6,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wood.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 20
+        }
+      }
+    },
+    {
+      "id": 27,
+      "name": "Crate 3",
+      "position": [
+        -2.5,
+        1.5,
+        4.1
+      ],
+      "rotation": [
+        0,
+        5,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wood.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 20
+        }
+      }
+    },
+    {
+      "id": 28,
+      "name": "Crate 4",
+      "position": [
+        3,
+        0.5,
+        -5
+      ],
+      "rotation": [
+        0,
+        -8,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wood.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 20
+        }
+      }
+    },
+    {
+      "id": 29,
+      "name": "Crate 5",
+      "position": [
+        4.1,
+        0.5,
+        -5.4
+      ],
+      "rotation": [
+        0,
+        -1,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wood.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 20
+        }
+      }
+    },
+    {
+      "id": 30,
+      "name": "Crate 6",
+      "position": [
+        3.5,
+        1.5,
+        -5.2
+      ],
+      "rotation": [
+        0,
+        7,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wood.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 20
+        }
+      }
+    },
+    {
+      "id": 31,
+      "name": "Crate 7",
+      "position": [
+        -4,
+        0.5,
+        -6
+      ],
+      "rotation": [
+        0,
+        3,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:cube",
+          "materials": [
+            "assets/materials/wood.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 20
+        }
+      }
+    },
+    {
+      "id": 32,
+      "name": "Ball 1",
+      "position": [
+        2.0,
+        0.35,
+        5.0
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:sphere",
+          "materials": [
+            "assets/materials/metal.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 2,
+          "restitution": 0.6
+        }
+      }
+    },
+    {
+      "id": 33,
+      "name": "Ball 2",
+      "position": [
+        2.9,
+        0.35,
+        5.4
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:sphere",
+          "materials": [
+            "assets/materials/orange.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 2,
+          "restitution": 0.6
+        }
+      }
+    },
+    {
+      "id": 34,
+      "name": "Ball 3",
+      "position": [
+        3.8,
+        0.35,
+        5.8
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:sphere",
+          "materials": [
+            "assets/materials/metal.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 2,
+          "restitution": 0.6
+        }
+      }
+    },
+    {
+      "id": 35,
+      "name": "Ball 4",
+      "position": [
+        4.7,
+        0.35,
+        6.2
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:sphere",
+          "materials": [
+            "assets/materials/orange.mat"
+          ]
+        },
+        "RigidBody": {
+          "mass": 2,
+          "restitution": 0.6
+        }
+      }
+    },
+    {
+      "id": 36,
+      "name": "Tree 1",
+      "position": [
+        4.77,
+        0,
+        23.53
+      ],
+      "rotation": [
+        0,
+        33,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:tree0"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 37,
+      "name": "Tree 2",
+      "position": [
+        14.41,
+        0,
+        19.0
+      ],
+      "rotation": [
+        0,
+        240,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:pine1"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 38,
+      "name": "Tree 3",
+      "position": [
+        18.76,
+        0,
+        9.6
+      ],
+      "rotation": [
+        0,
+        119,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:pine2"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 39,
+      "name": "Tree 4",
+      "position": [
+        20.53,
+        0,
+        0.49
+      ],
+      "rotation": [
+        0,
+        240,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:tree3"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 40,
+      "name": "Tree 5",
+      "position": [
+        21.25,
+        0,
+        -9.62
+      ],
+      "rotation": [
+        0,
+        281,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:pine0"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 41,
+      "name": "Tree 6",
+      "position": [
+        14.64,
+        0,
+        -17.5
+      ],
+      "rotation": [
+        0,
+        327,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:pine1"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 42,
+      "name": "Tree 7",
+      "position": [
+        6.34,
+        0,
+        -25.1
+      ],
+      "rotation": [
+        0,
+        118,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:tree2"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 43,
+      "name": "Tree 8",
+      "position": [
+        -4.82,
+        0,
+        -23.59
+      ],
+      "rotation": [
+        0,
+        267,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:pine3"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 44,
+      "name": "Tree 9",
+      "position": [
+        -13.39,
+        0,
+        -17.6
+      ],
+      "rotation": [
+        0,
+        7,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:pine0"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 45,
+      "name": "Tree 10",
+      "position": [
+        -21.71,
+        0,
+        -11.07
+      ],
+      "rotation": [
+        0,
+        32,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:tree1"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 46,
+      "name": "Tree 11",
+      "position": [
+        -20.27,
+        0,
+        -0.45
+      ],
+      "rotation": [
+        0,
+        302,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:pine2"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 47,
+      "name": "Tree 12",
+      "position": [
+        -17.61,
+        0,
+        8.0
+      ],
+      "rotation": [
+        0,
+        15,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:pine3"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 48,
+      "name": "Tree 13",
+      "position": [
+        -16.39,
+        0,
+        19.65
+      ],
+      "rotation": [
+        0,
+        137,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:tree0"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": 49,
+      "name": "Tree 14",
+      "position": [
+        -5.55,
+        0,
+        22.1
+      ],
+      "rotation": [
+        0,
+        198,
+        0
+      ],
+      "components": {
+        "MeshRenderer": {
+          "model": "core:pine1"
+        },
+        "Collider": {
+          "shape": "Capsule",
+          "size": [
+            0.5,
+            5,
+            0.5
+          ],
+          "center": [
+            0,
+            2.5,
+            0
+          ]
+        }
+      }
+    }
+  ]
+}
