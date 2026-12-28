@@ -1,0 +1,49 @@
+// What the inspector shows while nothing is selected: the scene at a glance. Time and weather, picture, speed, things to add.
+#include "editor.h"
+#include "imgui_internal.h"
+
+namespace core::editor {
+using namespace color;
+static void card(const char* title, const char* ic, u32 tint, const std::function<void()>& body) { // a group with a coloured mark
+    auto* d = ImGui::GetWindowDrawList(); d->ChannelsSplit(2); d->ChannelsSetCurrent(1); const ImVec2 p = ImGui::GetCursorScreenPos(); const f32 w = ImGui::GetContentRegionAvail().x, pad = px(12); ImGui::SetCursorScreenPos({p.x + pad, p.y + px(10)}); ImGui::BeginGroup(); ImGui::PushItemWidth(w - pad * 2);
+    if (title) { const ImVec2 q = ImGui::GetCursorScreenPos(); const f32 s = ImGui::GetFontSize(); d->AddText(q, rgb(tint), ic); d->AddText(gui::font(1), s, {q.x + px(24), q.y}, rgb(kText), title); ImGui::Dummy({w - pad * 2, s + px(6)}); } ImGui::PushID(title ? title : "head"); body(); ImGui::PopID(); ImGui::PopItemWidth(); ImGui::EndGroup(); const f32 bottom = ImGui::GetItemRectMax().y + px(10);
+    d->ChannelsSetCurrent(0); d->AddRectFilled(p, {p.x + w, bottom}, rgb(0x212328), px(8)); d->AddRect(p, {p.x + w, bottom}, rgb(0x2B2E35), px(8)); d->ChannelsMerge(); ImGui::SetCursorScreenPos({p.x, bottom + px(8)}); ImGui::Dummy({});
+}
+void Editor::createObject(const char* label, const char* name, Json comps, f32 lift, float3 scale, Entity parent) {
+    Json j = Json::object(); j.set("name", name).set("components", std::move(comps)).set("scale", scale).set("lift", lift); if (!app.world.valid(parent)) { pick(PickUse::Place, m_viewPos + m_viewSize * .5f, "", j); return; }
+    app.beginEdit(string("Add ") + label, {}); Entity e = app.world.loadEntity(j, parent); app.endEdit({e}); m_openRows[app.world.stableId(parent)] = true; app.select({e}); m_scrollTo = e;
+}
+void Editor::inspectScene() {
+    World& w = app.world; Entity env; for (Entity e : w.entities()) if (w.has<Environment>(e)) { env = e; break; } auto edit = [&](const char* label, const std::function<void()>& f) { if (!app.editing()) app.beginEdit(label, {env}); f(); w.touch(env); m_changing = true; };
+    ImGui::BeginChild("scene", {}, 0, 0);
+    card(nullptr, "", 0, [&] {
+        const string scene = app.scenePath.empty() ? "New scene" : fs::stem(app.scenePath); ImGui::PushFont(gui::font(1), ImGui::GetStyle().FontSizeBase * 1.25f); ImGui::TextUnformatted(pretty(scene).c_str()); ImGui::PopFont(); const u32 lamps = u32(w.all<Light>().size()), sounds = u32(w.all<AudioSource>().size()); auto& q = app.renderer->scene().stats(); ImGui::Dummy({0, px(1)});
+        const f32 cw = (ImGui::GetContentRegionAvail().x - px(12) - px(18)) / 4; auto* d = ImGui::GetWindowDrawList(); int n = 0; auto chip = [&](const char* ic, u32 tint, const string& v, const char* tip) { if (n++) ImGui::SameLine(0, px(6)); const ImVec2 p = ImGui::GetCursorScreenPos(); ImGui::Dummy({cw, px(44)}); ImGui::SetItemTooltip("%s", tip); d->AddRectFilled(p, {p.x + cw, p.y + px(44)}, rgb(tint, 26), px(6)); const ImVec2 a = ImGui::CalcTextSize(ic), b = ImGui::CalcTextSize(v.c_str()); d->AddText({p.x + (cw - a.x) / 2, p.y + px(6)}, rgb(tint), ic); d->AddText({p.x + (cw - b.x) / 2, p.y + px(24)}, rgb(kText), v.c_str()); };
+        auto big = [](u64 v) { return v >= 10000000 ? format("%.0f M", f64(v) / 1e6) : v >= 1000000 ? format("%.1f M", f64(v) / 1e6) : v >= 10000 ? format("%.0f K", f64(v) / 1e3) : std::to_string(v); }; chip(icon::Cube, 0x8FB8F0, big(w.count()), "Objects"); chip(icon::Bulb, 0xF6C453, big(lamps), "Lights"); chip(icon::Sound, 0xC792EA, big(sounds), "Sounds"); chip(icon::Shape, 0x6FD3B0, big(q.triangles), "Triangles");
+    });
+    if (auto* E = w.valid(env) ? w.get<Environment>(env) : nullptr) card("Time and weather", icon::Sun, 0xF6C453, [&] {
+        auto value = [&](const char* ic, const char* label, f32& v, f32 lo, f32 hi, const char* fmt, u32 a, u32 b) { f32 x = v; if (slider(ic, label, &x, lo, hi, fmt, a, b)) edit(label, [&] { v = x; }); };
+        value(icon::Sun, "Sun height", E->sunElevation, -12, 80, "%.0f\xc2\xb0", 0x2B3A67, 0xFFC861); value(icon::Globe, "Sun direction", E->sunAzimuth, 0, 360, "%.0f\xc2\xb0", 0x59616F, 0x9AA3B2); value(icon::Cloud, "Clouds", E->clouds, 0, 1, "%.2f", 0x5A86C5, 0xB9C2CF); value(icon::Drop, "Rain", E->rain, 0, 1, "%.2f", 0x39424F, 0x4C8DFF); value(icon::Right, "Wind", E->wind, 0, 4, "%.1f", 0x39424F, 0x6FD3B0);
+        f32 fog = std::sqrt(E->fogDensity); if (slider(icon::Eye, "Fog", &fog, 0, .4f, "%.2f", 0x39424F, 0xC9CED6)) edit("Fog", [&] { E->fogDensity = fog * fog; }); if (ImGui::Button("All settings", {ImGui::CalcItemWidth(), 0})) { app.select({env}); m_scrollTo = env; }
+    });
+    else card("Light of the sky", icon::Sun, 0xF6C453, [&] { ImGui::TextDisabled("This scene has no sun and no sky"); if (accentButton("Add environment", {ImGui::CalcItemWidth(), 0})) createObject("Environment", "Environment", Json::object().set("Environment", Json::object()).set("PostProcess", Json::object()), 0, {1, 1, 1}, {}); });
+    card("Picture", icon::Palette, 0xFF8B3D, [&] {
+        auto& s = app.renderer->settings; const char* modes[] = {"Ray traced", "Fast"}; int m = s.lighting; const bool rays = rhi::caps().raytracing; if (segments("light", modes, 2, m) && (rays || m)) { s.lighting = m; app.project.render.lighting = m; saveProject(app.project); } ImGui::SetItemTooltip("%s", rays ? "Fast does without rays and runs on every card" : "This graphics card cannot trace rays");
+        const char* sizes[] = {"Speed", "Balanced", "Quality"}; int k = s.quality >= 3 ? 0 : s.quality == 2 ? 1 : 2; static const i32 of[] = {3, 2, 1}; if (segments("quality", sizes, 3, k)) { s.quality = of[k]; app.project.render.quality = s.quality; saveProject(app.project); } ImGui::SetItemTooltip("How many pixels are computed before the picture is scaled up");
+        if (auto* q = w.valid(env) ? w.get<PostProcess>(env) : nullptr) { f32 x = q->exposureCompensation; if (slider(icon::Bulb, "Brightness", &x, -4, 4, "%+.1f", 0x39424F, 0xFFE3B0)) edit("Brightness", [&] { q->exposureCompensation = x; }); }
+    });
+    card("Speed", icon::Speed, 0x5CC98A, [&] {
+        static f32 ring[120] = {}; static int at = 0; static f64 next = 0; if (timeSeconds() > next) { next = timeSeconds() + .05; ring[at = (at + 1) % 120] = max(f32(rhi::gpuFrameMs()), app.cpuMs); } const ImVec2 p = ImGui::GetCursorScreenPos(); const f32 W = ImGui::CalcItemWidth(), H = px(58); ImGui::Dummy({W, H}); auto* d = ImGui::GetWindowDrawList(); d->AddRectFilled(p, {p.x + W, p.y + H}, rgb(0x17181B), px(5)); f32 top = 20; for (f32 v : ring) top = clamp(v * 1.1f, top, 45.f);
+        for (f32 ms : {1000 / 144.f, 1000 / 60.f}) { const f32 y = p.y + H * (1 - ms / top); d->AddLine({p.x, y}, {p.x + W, y}, rgb(0xFFFFFF, 22)); d->AddText(nullptr, ImGui::GetFontSize() * .78f, {p.x + px(5), y - px(12)}, rgb(kDim, 170), ms < 10 ? "144" : "60"); }
+        for (int i = 0; i < 120; i++) { const f32 v = ring[(at + 1 + i) % 120], x = p.x + W * f32(i) / 120, h = H * min(v / top, 1.f); const u32 c = v > 1000 / 30.f ? kError : v > 1000 / 60.f ? kWarn : kGood; d->AddRectFilled({x, p.y + H - h}, {x + max(W / 120 - 1, 1.f), p.y + H}, rgb(c, 200)); }
+        u64 used, budget; rhi::memoryUsage(used, budget); auto& r = app.renderer->stats(); auto line = [&](const char* a, const string& b) { const ImVec2 q = ImGui::GetCursorScreenPos(); ImGui::TextDisabled("%s", a); d->AddText({q.x + W - ImGui::CalcTextSize(b.c_str()).x, q.y}, rgb(kText), b.c_str()); }; line("Graphics card / processor", format("%.1f / %.1f ms", rhi::gpuFrameMs(), app.cpuMs)); line("Picture", format("%ux%u > %ux%u", r.renderW, r.renderH, r.displayW, r.displayH)); line("Video memory", format("%.1f of %.1f GB", f64(used) / 1e9, f64(budget) / 1e9));
+    });
+    card("Add", icon::Add, 0x8FB8F0, [&] {
+        auto one = [](const char* c, Json v = Json::object()) { return Json::object().set(c, std::move(v)); }; auto mesh = [](const char* n) { return Json::object().set("MeshRenderer", Json::object().set("model", string("core:") + n)); }; auto* d = ImGui::GetWindowDrawList(); const f32 W = (ImGui::CalcItemWidth() - px(12)) / 3, H = px(54); int n = 0;
+        auto tile = [&](const char* ic, u32 tint, const char* label, const std::function<Json()>& comps, f32 lift = 0, float3 scale = {1, 1, 1}) { if (n++ % 3) ImGui::SameLine(0, px(6)); ImGui::PushID(label); const ImVec2 p = ImGui::GetCursorScreenPos(); const bool hit = ImGui::InvisibleButton("##t", {W, H}), hov = ImGui::IsItemHovered(); d->AddRectFilled(p, {p.x + W, p.y + H}, hov ? rgb(tint, 46) : rgb(0xFFFFFF, 9), px(6)); const f32 is = ImGui::GetFontSize() * 1.3f; const ImVec2 a = gui::font(0)->CalcTextSizeA(is, FLT_MAX, 0, ic), b = ImGui::CalcTextSize(label); d->AddText(gui::font(0), is, {p.x + (W - a.x) / 2, p.y + px(9)}, rgb(tint), ic); d->AddText({p.x + (W - b.x) / 2, p.y + H - ImGui::GetFontSize() - px(6)}, rgb(hov ? kText : 0xB9BEC7), label); ImGui::PopID(); if (hit) createObject(label, label, comps(), lift, scale, {}); };
+        tile(icon::Cube, 0x8FB8F0, "Cube", [&] { return mesh("cube"); }, .5f); tile(icon::Circle, 0x8FB8F0, "Sphere", [&] { return mesh("sphere"); }, .5f); tile(icon::Layers, 0x8FB8F0, "Plane", [&] { return mesh("plane"); }, 0, {10, 1, 10}); tile(icon::Bulb, 0xF6C453, "Lamp", [&] { return one("Light"); }, 2); tile(icon::Bulb, 0xFFA45C, "Spot light", [&] { return one("Light", Json::object().set("type", "Spot").set("intensity", 4000)); }, 3); tile(icon::Camera, 0x7DB2FF, "Camera", [&] { return one("Camera"); }, 1.7f);
+        tile(icon::Person, kGood, "Character", [&] { return one("CharacterController"); }); tile(icon::Sound, 0xC792EA, "Sound", [&] { return one("AudioSource"); }, 1); tile(icon::Star, 0xF38BA8, "Particles", [&] { return one("ParticleEmitter"); }, 1);
+    });
+    ImGui::EndChild();
+}
+} // namespace core::editor

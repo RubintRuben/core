@@ -32,12 +32,16 @@ bool traceShadow(float3 origin, float3 dir, float tMax, float rnd) { // true = b
     for (uint c = 0; c < RAY_CANDIDATE_LIMIT && q.Proceed(); c++) if (candidateIsSolid(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), rnd, true, origin + dir * q.CandidateTriangleRayT())) q.CommitNonOpaqueTriangleHit();
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
-Hit traceClosest(float3 origin, float3 dir, float tMax, float rnd, uint mask = RAYMASK_VISIBLE) {
+bool traceRoof(float3 p) { // is there anything solid above? Leaves do not count: a ray up along a tree would have to look at hundreds of them
+    if (!all(abs(p) < 1e6)) return false; RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[g_frame.tlas]; RayDesc r; r.Origin = p; r.Direction = normalize(float3(0.02, 1, 0.01)); r.TMin = 0; r.TMax = 60;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q; q.TraceRayInline(tlas, RAY_FLAG_NONE, RAYMASK_SHADOW, r); q.Proceed(); return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+Hit traceClosest(float3 origin, float3 dir, float tMax, float rnd, uint mask = RAYMASK_VISIBLE, float clear = 0) { // clear: leaves and other cut out things that are closer than this do not count
     if (!validRay(origin, dir)) { Hit none; none.valid = false; none.t = tMax; none.instance = none.geometry = none.prim = 0; none.bary = 0; return none; }
     RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[g_frame.tlas];
     RayDesc r; r.Origin = origin; r.Direction = dir; r.TMin = 0; r.TMax = tMax;
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q; q.TraceRayInline(tlas, RAY_FLAG_NONE, mask, r);
-    for (uint c = 0; c < RAY_CANDIDATE_LIMIT && q.Proceed(); c++) if (candidateIsSolid(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), rnd, false, origin + dir * q.CandidateTriangleRayT())) q.CommitNonOpaqueTriangleHit();
+    for (uint c = 0; c < RAY_CANDIDATE_LIMIT && q.Proceed(); c++) if (q.CandidateTriangleRayT() >= clear && candidateIsSolid(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), rnd, false, origin + dir * q.CandidateTriangleRayT())) q.CommitNonOpaqueTriangleHit();
     Hit h; h.valid = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT; h.t = tMax; h.instance = h.geometry = h.prim = 0; h.bary = 0;
     if (h.valid) { h.t = q.CommittedRayT(); h.instance = q.CommittedInstanceID(); h.geometry = q.CommittedGeometryIndex(); h.prim = q.CommittedPrimitiveIndex(); h.bary = q.CommittedTriangleBarycentrics(); }
     return h;

@@ -18,7 +18,7 @@ struct Manager {
     hash_map<TextureAsset*, Live> live; Config cfg; Json manifest; hash_map<string, std::unique_ptr<ModelAsset>> models; hash_map<string, std::unique_ptr<TextureAsset>> textures; hash_map<string, std::unique_ptr<MaterialAsset>> materials; f64 now = 0; std::atomic<u32> textureLimit{0}; bool binding = false; vector<std::unique_ptr<MaterialAsset>> embedded;
     std::mutex mutex; vector<ModelResult> doneModels; vector<TextureResult> doneTextures; std::atomic<u32> inFlight{0}; string importing; f64 importStart = 0; vector<ModelAsset*> changed; std::shared_mutex heavyMutex; std::mutex cookMutex[16]; // small files import side by side, big ones alone so that memory stays bounded
 } m;
-constexpr u32 kImportVersion = 14, kBuiltinVersion = 4; // the second for core: models
+constexpr u32 kImportVersion = 19, kBuiltinVersion = 6; // the second for core: models
 
 string cookedModelPath(const string& path) {
     if (m.cfg.packaged) { const string& h = m.manifest["models"][path].str(); return h.empty() ? "" : fs::join(m.cfg.cacheDir, h + ".cmodel"); }
@@ -39,10 +39,13 @@ static void applyImportSettings(const string& src, ImportScene& s) {
 // Files a model refers to (textures, .bin, .mtl) are listed next to its cooked file, so that a change in any of them imports the model again.
 static vector<std::pair<string, u64>> readFileList(const string& cooked) { vector<std::pair<string, u64>> v; string t; if (!fs::readText(cooked + ".files", t)) return v; if (Json j = Json::parse(t); j.isObject()) for (size_t i = 0; i < j.size(); i++) v.push_back({j.keys()[i], strtoull(j.items()[i].str().c_str(), nullptr, 16)}); return v; }
 static bool filesUnchanged(const vector<std::pair<string, u64>>& v) { for (auto& [f, t] : v) if (fs::modifiedTime(f) != t) return false; return true; }
+// The cache forgets what nobody has needed for a month: models that were changed or deleted, files of older versions
+static void used(const string& file) { if (!m.cfg.packaged && fs::age(file) > 1) { fs::touch(file); if (fs::exists(file + ".files")) fs::touch(file + ".files"); } }
+static void cleanCache(const string& dir) { u32 n = 0; u64 size = 0; for (auto& e : fs::list(dir, true)) if (!e.directory && e.name.find('.') == 16 && e.name.find_first_not_of("0123456789abcdef") == 16 && fs::age(e.path) > 30 && fs::removeFile(e.path)) n++, size += e.size; if (n) CORE_INFO("cache: %u old files removed, %.0f MB", n, f64(size) / 1048576); }
 static bool cookedModelValid(const string& file) { return fs::exists(file) && (m.cfg.packaged || filesUnchanged(readFileList(file))); }
 static void note(const string& path) { if (path.rfind("core:", 0) == 0) return; std::lock_guard l(m.mutex); m.importing = path; m.importStart = timeSeconds(); }
 bool ensureCookedModel(const string& path, string& file, string& error) {
-    file = cookedModelPath(path); if (file.empty()) { error = "not part of this build: " + path; return false; } if (cookedModelValid(file)) return true; if (m.cfg.packaged) { error = "missing " + file; return false; }
+    file = cookedModelPath(path); if (file.empty()) { error = "not part of this build: " + path; return false; } if (cookedModelValid(file)) { used(file); return true; } if (m.cfg.packaged) { error = "missing " + file; return false; }
     const bool heavy = path.rfind("core:", 0) != 0 && fs::fileSize(sourcePath(path)) > (48ull << 20); std::unique_lock big(m.heavyMutex, std::defer_lock); std::shared_lock small_(m.heavyMutex, std::defer_lock); if (heavy) big.lock(); else small_.lock();
     std::lock_guard l(m.cookMutex[hashString(file) % 16]); if (cookedModelValid(file)) return true; f64 t = timeSeconds(); note(path); ImportScene s; ModelData d;
     if (path.rfind("core:", 0) == 0) { if (!makePrimitive(path.substr(5), s)) { error = "unknown primitive " + path; return false; } }
@@ -52,7 +55,7 @@ bool ensureCookedModel(const string& path, string& file, string& error) {
     if (path.rfind("core:", 0) != 0) CORE_INFO("imported %s: %llu triangles, %zu meshes, %zu materials, %zu clips in %.2f s", path.c_str(), d.triangleCount, d.meshes.size(), d.materials.size(), d.clips.size(), timeSeconds() - t); return true;
 }
 bool ensureCookedTexture(const string& path, TextureUsage u, string& file, string& error) {
-    file = cookedTexturePath(path, u); if (file.empty()) { error = "not part of this build: " + path; return false; } if (fs::exists(file)) return true; if (m.cfg.packaged || path[0] == '@') { error = "missing cooked texture " + path; return false; }
+    file = cookedTexturePath(path, u); if (file.empty()) { error = "not part of this build: " + path; return false; } if (fs::exists(file)) { used(file); return true; } if (m.cfg.packaged || path[0] == '@') { error = "missing cooked texture " + path; return false; }
     note(path); Image img; if (!loadImage(sourcePath(path), img, error, true)) return false; vector<u8> b = cookTexture(img, u); if (!fs::writeFile(file, b.data(), b.size())) { error = "cannot write " + file; return false; } return true;
 }
 bool uploadTexture(span<const u8> file, const string& name, TextureResult& r) {
@@ -119,7 +122,7 @@ const ComponentType& materialType() {
 }
 void init(const Config& c) { m.cfg = c; fs::createDirectories(fs::join(c.cacheDir, "textures")); if (c.packaged) m.manifest = Json::load(fs::join(c.projectDir, "manifest.json")); custom::init(c.projectDir, c.packaged ? &m.manifest["shaders"] : nullptr); }
 void shutdown() {
-    jobs::backgroundWait(); for (auto& r : m.doneModels) rhi::destroy(r.buffer); for (auto& r : m.doneTextures) rhi::destroy(r.tex); m.doneModels.clear(); m.doneTextures.clear(); m.inFlight = 0;
+    jobs::backgroundWait(); if (!m.cfg.packaged && !m.cfg.cacheDir.empty()) cleanCache(m.cfg.cacheDir); /* at the end: what was needed this time is marked by now */ for (auto& r : m.doneModels) rhi::destroy(r.buffer); for (auto& r : m.doneTextures) rhi::destroy(r.tex); m.doneModels.clear(); m.doneTextures.clear(); m.inFlight = 0;
     for (auto& [k, a] : m.models) if (a->state == AssetState::Ready) releaseModelGpu(a.get()); for (auto& [k, a] : m.textures) rhi::destroy(a->tex); m.live.clear(); m.models.clear(); m.textures.clear(); m.materials.clear(); m.embedded.clear(); m.changed.clear(); g_meshes.shutdown(); g_geometries.shutdown(); g_materials.shutdown(); g_params.shutdown(); custom::shutdown();
 }
 const Config& config() { return m.cfg; }

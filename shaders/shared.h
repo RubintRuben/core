@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 #include "base/math.h"
 namespace core::gpu {
-using uint = u32; struct uint2 { u32 x, y; }; struct uint4 { u32 x, y, z, w; }; using float4x4 = mat4;
+using uint = u32; struct uint2 { u32 x, y; }; struct uint4 { u32 x, y, z, w; }; struct int4 { i32 x, y, z, w; }; using float4x4 = mat4;
 #define ROW_MAJOR
 #else
 #define ROW_MAJOR row_major
@@ -44,7 +44,7 @@ using uint = u32; struct uint2 { u32 x, y; }; struct uint4 { u32 x, y, z, w; }; 
 #define NO_INDEX 0xFFFFFFFFu
 #define MESHLET_CHUNK 64
 #define MAX_VISIBLE_MESHLETS (1u << 20)
-#define MASKED_BASE (3u << 18)          // masked bucket occupies the last quarter of the visible list
+#define MASKED_BASE (2u << 18)          // masked bucket: the second half of the visible list, a forest is full of cut-outs
 #define GLASS_BASE ((1u << 20) - (1u << 16)) // water and glass, when they are drawn on their own
 #define MAX_CHUNKS (1u << 18)
 
@@ -152,6 +152,8 @@ struct FrameConstants {
     float4 weather;                        // rain, wetness, clouds, share of the sun that gets through them
     float4 wind;                           // direction (x, z), strength, how far it has blown, in metres
     uint4 lampShadows;                     // lights with a shadow map
+    int4 openCells;                        // which part of the sky every place sees: first cell; w = 1: there are cells
+    uint openMap, openAge, glowMap, glowOut;          // glowMap: light of the surfaces that the camera has seen in these cells
 };
 #define FRAME_FLAG_REFERENCE 1u
 #define FRAME_FLAG_SKY_ENVMAP 2u

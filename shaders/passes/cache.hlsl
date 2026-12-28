@@ -10,7 +10,7 @@
         recent = n == 0 ? l : lerp(recent, l, float(a.w) / float(a.w + 16)); const float old = luminance(r);
         // A light went on or off: the average of hundreds of samples would take minutes to follow, because the cells also light each other
         if (n > 16 && max(old, recent) > seen) { if (recent < old * 0.12) { r *= 0.5; n = 24; } else if (recent > old * 8) n = 16; else if (recent < old * 0.5) n = min(n, 40); }
-        r = lerp(r, v, max(float(a.w) / float(n + a.w), 0.02)); n = min(n + a.w, 255u); /* the weight must not pass 1: a surface right in front of the camera gets thousands of samples per cell, and the cell would swing further with every frame */ age = 0; acc[i] = 0;
+        r = lerp(r, v, clamp(2 * float(a.w) / float(n + a.w), 0.02, 1)); /* twice the share of a plain average: the first samples were taken while everything around was still dark */ n = min(n + a.w, 255u); /* the weight must not pass 1: a surface right in front of the camera gets thousands of samples per cell, and the cell would swing further with every frame */ age = 0; acc[i] = 0;
     } else if (++age > 180) { keys.Store(i * 4, 0); rad[i] = 0; return; }
     rad[i] = uint4(asuint(r), n | (age << 8) | (f32tof16(min(recent, 60000)) << 16));
 }

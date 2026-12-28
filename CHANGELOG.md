@@ -1,5 +1,17 @@
 # Changes
 
+## 0.4.0
+
+- Light: no more blotches with ray tracing and no more dancing dots without it. Leaves and grass keep their light while they move, fog no longer shows patches after a turn, and reflections are calmer
+- Fog follows the exposure at once: it stayed too bright for seconds after stepping out of a house
+- Lighting without ray tracing knows the sky above every place: closed rooms are dark, and light comes in through the window
+- Forests: far plants are made of fewer, larger leaves, everything hidden is left out, and thousands of plants move in the wind. A dense forest runs at about 100 frames per second in 1080p on an RTX 2060 SUPER
+- Editor: an overview of the project when nothing is selected, a calmer and clearer look
+- Camera effects for body and helmet cameras: lensDistortion, lensRim, lensBlur, videoNoise in PostProcess
+- Opening scenes again and again no longer fills the memory: every time the whole terrain stayed behind
+- Files in the cache of a project that nobody has needed for a month are removed
+- Pictures in include of project.json are also there for loadImage in a finished game
+
 ## 0.3.1
 
 - The editor and games with v-sync no longer hold back pictures: an empty scene ran at 49 instead of 144 fps on a 144 Hz screen

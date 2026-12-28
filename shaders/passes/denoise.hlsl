@@ -61,6 +61,7 @@ float3 sharpen(Texture2D<float4> t, float2 p, int2 b, float2 size) {
     Texture2D<float4> iD = ResourceDescriptorHeap[g.inDiffuse], iS = ResourceDescriptorHeap[g.inSpecular], nT = ResourceDescriptorHeap[g.normal]; Texture2D<uint2> gT = ResourceDescriptorHeap[g.guide]; RWTexture2D<float4> oD = ResourceDescriptorHeap[g.outDiffuse], oS = ResourceDescriptorHeap[g.outSpecular];
     const uint2 c = gT[px]; const float depth = asfloat(c.x); if (depth <= 0) { oD[px] = oS[px] = 0; return; }
     const float4 cD = iD[px], cS = iS[px], n = nT[px]; float4 sD = cD, sS = cS; const float3 N = octDecode(n.xy), G = octDecode(n.zw); const float rough = float(c.y >> 24) / 255, lD = luminance(cD.rgb), lS = luminance(cS.rgb);
+    if (cD.a <= 1e-4 * lD * lD + 1e-8 && cS.a <= 1e-4 * lS * lS + 1e-8) { const float k = g.pass == 1 ? 1 / g_frame.exposure : 1; oD[px] = float4(cD.rgb * k, cD.a); oS[px] = float4(cS.rgb * k, cS.a); return; } // nothing to filter: full sun or full shadow
     const float toLog = 1.4427, specR = saturate(rough * 6); // weights are products of e^-x and n^k, summed up as powers of two
     const float3 r0 = primaryRay(pixelUv(px)); const float gc = dot(r0, G), gx = dot(primaryRay(pixelUv(px + int2(1, 0))) - r0, G), gy = dot(primaryRay(pixelUv(px + int2(0, 1))) - r0, G), planeScale = toLog / (depth * g_frame.pixelSpread * g.step * 2 + 1e-4), plane = gc * depth;
     // Surfaces that just came into view have next to no history: bumps in the normal map must not stop the filter there

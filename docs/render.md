@@ -5,7 +5,8 @@
 All light is physical and, unless the player chooses otherwise, ray traced: every lamp, glowing material and the sky casts shadows, bounces and shows in reflections. There is nothing to bake. `Environment`: `sunElevation` sets the time of day (below 0 = night), `sunAzimuth`, `sunIntensity`, `haze`, `fogDensity`, `skyMap` (HDR panorama instead of the sky). `Light`: Point, Spot, Rect; candle 12 lm, bulb 800, ceiling lamp 3000, floodlight 30000; larger `radius` = softer shadows. Glowing materials: `emissive` colour × `emissiveStrength` nits (screen 300, neon 5000, bulb 100000).
 Exposure adapts by itself; `PostProcess.exposureCompensation` in stops, `autoExposure=false manualEv=12` for a fixed look (sun 15, dusk 10, room 7, night 0).
 
-`render lighting=Fast` does without rays: shadow maps for the sun and the lamps (`shadowQuality` Low Medium High), ambient occlusion, light from the sky by what is above, reflections from the picture. The same scene, no other work. About twice the frame rate, but light does not bounce from wall to wall, and glowing materials light nothing: put a `Light` next to them. `rays=Adaptive` (default) traces indirect light for every other pixel where the picture is new or shiny and for one of four where the last frames already show the light well. `Half` is always every other one, `Full` every one: a third slower, hardly better.
+`render lighting=Fast` does without rays: shadow maps for the sun and the lamps (`shadowQuality` Low Medium High), and light of the surroundings from what the camera sees or has seen: walls throw light back, a closed room is dark, light comes in through its window, metal shows the room. The same scene, no other work, no special card. It knows less than rays: a wall that nobody has looked at yet has a guessed brightness. Half as long per frame.
+`rays=Adaptive` (default) gathers indirect light with probes on the screen, one for 8x8 pixels: smooth walls without blotches, and leaves and grass keep their light while they move. `Half` and `Full` trace a path for every other or every pixel instead: sharper contact shadows, but noise that the denoiser turns into blotches, and slower.
 Walls keep light out when they are closed: boards with gaps of a few millimetres let the sun through and flicker, because the gaps are thinner than a pixel. Put a thin board behind them.
 
 ## Weather and night
@@ -54,6 +55,7 @@ add Puddle position=0,0,2 scale=2,.5,2 Decal={color:[.1,.1,.1],opacity:.6,roughn
 set Environment Environment={fogDensity:.01,volumetric:true} PostProcess={aperture:1.4,focusDistance:5,motionBlur:.5}
 add Mist position=0,1,-5 scale=12,3,12 FogVolume={density:.15}
 ```
+A body or helmet camera: `PostProcess={lensDistortion:.8,lensRim:.6,lensBlur:.6,videoNoise:.6,chromaticAberration:.3}` (each 0..1): bent wide picture, black ring of the lens, soft corners, noise of a small sensor. Use it with a wide `Camera.fov` (90 and more).
 `p->emit(200)` from code. Particles are simulated on the graphics card, a million is possible; big transparent ones close to the camera are what costs. They are lit by all lamps with shadows (`lit`), are not visible in reflections. A `Decal` projects along its local -Y through the box given by the scale: blood, dirt, puddles, bullet holes.
 
 ## Quality and upscaling

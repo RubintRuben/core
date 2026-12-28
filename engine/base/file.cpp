@@ -86,6 +86,10 @@ vector<Entry> list(string_view dir, bool recursive) {
     std::sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) { return a.directory != b.directory ? a.directory : toLower(a.name) < toLower(b.name); });
     return out;
 }
+static u64 timeNow() { FILETIME t; GetSystemTimeAsFileTime(&t); return u64(t.dwHighDateTime) << 32 | t.dwLowDateTime; }
+f64 age(string_view p) { const u64 t = modifiedTime(p), now = timeNow(); return t && now > t ? f64(now - t) / 864e9 : 0; }
+bool touch(string_view p) { HANDLE h = CreateFileW(P(p).c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return false; FILETIME t; GetSystemTimeAsFileTime(&t); const bool ok = SetFileTime(h, nullptr, nullptr, &t); CloseHandle(h); return ok; }
+bool removeFile(string_view p) { return DeleteFileW(P(p).c_str()); }
 u64 modifiedTime(string_view p) { WIN32_FILE_ATTRIBUTE_DATA d; return GetFileAttributesExW(P(p).c_str(), GetFileExInfoStandard, &d) ? (u64(d.ftLastWriteTime.dwHighDateTime) << 32 | d.ftLastWriteTime.dwLowDateTime) : 0; }
 u64 fileSize(string_view p) { WIN32_FILE_ATTRIBUTE_DATA d; return GetFileAttributesExW(P(p).c_str(), GetFileExInfoStandard, &d) ? (u64(d.nFileSizeHigh) << 32 | d.nFileSizeLow) : 0; }
 string executableDir() { wchar_t b[2048]; DWORD n = GetModuleFileNameW(nullptr, b, 2048); return parent(narrow({b, n})); }

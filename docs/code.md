@@ -46,7 +46,7 @@ CORE_COMPONENT(Match, CORE_FIELD(score))
 
 - Create: `Entity e = w.create("Name", parent); w.add<MeshRenderer>(e).model.path = "core:cube"; w.touch(e); w.setPosition(e, p);`, or `game::spawn(w, "assets/x.prefab", p)`. Remove: `w.destroy(e)` (at the end of the update, safe in loops).
 - All with a component: `w.each<Enemy, NavAgent>([&](Entity e, Enemy& x, NavAgent& a) { ... });`
-- Calls between components: `w.send(e, "event")` → `onEvent`; or `w.get<Other>(e)->f()` with the struct in a header in `src/`.
+- Calls between components: `w.send(e, "event")` → `onEvent`; or `w.get<Other>(e)->f()` with the struct in a header in `src/`: `CORE_DECLARE_COMPONENT(Door)` below it there, `CORE_REGISTER_COMPONENT(Door, CORE_FIELD(...))` in one `.cpp`; code that uses `w.get<Door>` or `w.each<Door>` stands below the first line. `Range`, `State`, `World` ... belong to the engine, choose other names.
 - Engine events: `timeline.end`, `nav.arrived`, `part.loaded`, `part.unloaded`, `<clip>.end` of sprites, everything in `Animator.events`.
 - `onCollision(World&, Entity self, Entity other, const Collision& c)`: point, normal, impulse. Sensors report too.
 - Input: `input::down/pressed/released/value` with an action name, `Key` or `PadButton`; actions come from `input` in project.json or `input::bind`. `input::listen()` returns the key just pressed, for a menu that changes keys: `game::setOption("input", ...)`.
@@ -55,7 +55,7 @@ CORE_COMPONENT(Match, CORE_FIELD(score))
 - Typing: `ui::field("Name", p, {400, 50}, text, 20)`; while `ui::writing()` leave the keys of the game alone. `input::typed()` is the raw text of this frame. `ui::tabs`, `ui::slider(..., step, shown)`.
 - F11 and Alt+Enter switch to full screen in every game and are remembered.
 - Meshes, textures and materials at run time: `MeshBuilder`, `buildTexture`, `buildMaterial` return a `mem:` path for `MeshRenderer`.
-- `updateTexture("ripples", 256, 256, texels)` every frame for pictures that change (water, maps): 16 bit floats, read with a `datamap` parameter set to `mem:ripples`. With 32 bit texels (red in the lowest byte) it is a picture in colour, for a screen in the game.
+- `updateTexture("ripples", 256, 256, texels)` every frame for pictures that change (water, maps): 16 bit floats, read with a `datamap` parameter set to `mem:ripples`. With 32 bit texels (red in the lowest byte) it is a picture in colour, for a screen in the game. `loadImage("assets/ui/map.png", image, error)` reads the pixels of a file; name such files in `include` of project.json, otherwise a finished game has them only compressed.
 - Logging: `CORE_INFO`, `CORE_WARN`, `CORE_ERROR` (printf style). Warnings show up in the next command answer: the cheapest way to debug.
 - Heavy work: `jobs::parallelFor(count, batch, [&](u32 i) { ... })`, `jobs::background([...] { ... })`; only the main thread may change the World.
 - `game::option/setOption` keeps choices of the player, `game::save/load(name, Json)` small files of your own, `game::tr(key)` translates with `lang/<language>.json`.

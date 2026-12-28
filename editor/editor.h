@@ -13,7 +13,7 @@
 
 namespace core::editor {
 namespace icon { // Segoe Fluent Icons / Segoe MDL2 Assets, both ship with Windows
-inline constexpr const char *Play = "\ue768", *Pause = "\ue769", *Stop = "\ue71a", *Step = "\ue893", *Save = "\ue74e", *Undo = "\ue7a7", *Redo = "\ue7a6", *Folder = "\ue8b7", *FolderOpen = "\ue838", *Add = "\ue710", *Trash = "\ue74d", *Search = "\ue721", *Settings = "\ue713", *Camera = "\ue722", *Bulb = "\uea80", *Sun = "\ue706", *Sound = "\ue767", *Picture = "\ue8b9", *Document = "\ue8a5", *Cube = "\uf158", *Refresh = "\ue72c", *Right = "\ue76c", *Down = "\ue70d", *Close = "\ue711", *Eye = "\ue7b3", *Hidden = "\ued1a", *Warning = "\ue7ba", *Error = "\ue783", *Info = "\ue946", *Globe = "\ue774", *Move = "\ue7c2", *Rotate = "\ue7ad", *Scale = "\ue740", *Pointer = "\ue8b0", *Palette = "\ue790", *Code = "\ue943", *Copy = "\ue8c8", *Person = "\ue77b", *Film = "\ue8b2", *Snap = "\ue80a", *Package = "\ue7b8", *More = "\ue712", *Check = "\ue73e", *Link = "\ue71b", *Reset = "\ue777", *Locate = "\ue81d", *Empty = "\uea3a", *Up = "\ue74a", *Download = "\ue896", *Physics = "\ue9d9";
+inline constexpr const char *Play = "\ue768", *Pause = "\ue769", *Stop = "\ue71a", *Step = "\ue893", *Save = "\ue74e", *Undo = "\ue7a7", *Redo = "\ue7a6", *Folder = "\ue8b7", *FolderOpen = "\ue838", *Add = "\ue710", *Trash = "\ue74d", *Search = "\ue721", *Settings = "\ue713", *Camera = "\ue722", *Bulb = "\uea80", *Sun = "\ue706", *Sound = "\ue767", *Picture = "\ue8b9", *Document = "\ue8a5", *Cube = "\uf158", *Refresh = "\ue72c", *Right = "\ue76c", *Down = "\ue70d", *Close = "\ue711", *Eye = "\ue7b3", *Hidden = "\ued1a", *Warning = "\ue7ba", *Error = "\ue783", *Info = "\ue946", *Globe = "\ue774", *Move = "\ue7c2", *Rotate = "\ue7ad", *Scale = "\ue740", *Pointer = "\ue8b0", *Palette = "\ue790", *Code = "\ue943", *Copy = "\ue8c8", *Person = "\ue77b", *Film = "\ue8b2", *Snap = "\ue80a", *Package = "\ue7b8", *More = "\ue712", *Check = "\ue73e", *Link = "\ue71b", *Reset = "\ue777", *Locate = "\ue81d", *Empty = "\uea3a", *Up = "\ue74a", *Download = "\ue896", *Physics = "\ue9d9", *Cloud = "\ue753", *Drop = "\ueb42", *Star = "\ue735", *Layers = "\ue81e", *Car = "\ue804", *Walk = "\ue805", *Circle = "\uea3a", *Shape = "\ue9d2", *Speed = "\uec4a";
 }
 namespace color { // sRGB, 0xAABBGGRR as ImGui stores them
 constexpr ImU32 rgb(u32 c, u32 a = 255) { return (c >> 16 & 255) | (c & 0xFF00) | (c & 255) << 16 | a << 24; }
@@ -51,7 +51,7 @@ private:
     struct Box { float3 center, half, axis[3], start, dir; f32 grab = 0; int handle = -1; struct Target { Entity e; float3 position; Transform local; }; vector<Target> targets; } m_box; AABB localBounds(Entity root) const; bool scaleBox(const vector<Entity>& roots);
     void group(); void ungroup(); void hideSelected(); void showAll(); void dropToGround(); void resetTransform(int what); void align(int axis, int side); void nudge(); void keysWindow(); bool m_showKeys = false; string autosaveFile() const; void autosave(); void offerAutosave(); bool m_autosaved = false; f64 m_nextAutosave = 0;
     // panels.cpp
-    void hierarchy(); void inspector(); void console(); void projectWindow(); void inspectEntity(Entity e); void inspectTransform(Entity e); void inspectComponent(Entity e, u32 type); void inspectMaterial(const string& path); void inspectAsset(const string& path); void inspectModelMaterials(Entity e); void addComponentMenu(); const char* entityIcon(Entity e, ImU32& tint) const; void entityMenu(Entity e); void rebuildTree();
+    void hierarchy(); void inspector(); void console(); void projectWindow(); void inspectEntity(Entity e); /* overview.cpp */ void inspectScene(); void createObject(const char* label, const char* name, Json components, f32 lift, float3 scale, Entity parent); void inspectTransform(Entity e); void inspectComponent(Entity e, u32 type); void inspectMaterial(const string& path); void inspectAsset(const string& path); void inspectModelMaterials(Entity e); void addComponentMenu(); const char* entityIcon(Entity e, ImU32& tint) const; void entityMenu(Entity e); void rebuildTree();
     bool drawField(const FieldInfo& f, const void* data, Json& out); bool assetField(const char* id, const char* kind, string& path); bool fields(const ComponentType& t, const void* data, const std::function<void(const FieldInfo&, const Json&)>& commit); void change(const string& label, const std::function<void()>& apply); vector<Entity> selectionRoots() const;
     struct Row { Entity e; u32 depth; bool children, open; }; vector<Row> m_rows; hash_map<u32, bool> m_openRows; u64 m_treeRevision = 0; f64 m_treeTime = 0; string m_filter; Entity m_renaming, m_lastClicked, m_scrollTo; string m_renameText; bool m_renameFocus = false, m_changing = false; Entity m_eulerEntity; float3 m_euler; vector<LogEntry> m_log; u64 m_logVersion = 0; bool m_showInfo = true, m_showWarn = true, m_showError = true; string m_logFilter, m_componentFilter, m_pickFilter; string m_materialDirty; Json m_clipboardComponent;
     // browser.cpp
@@ -70,12 +70,14 @@ bool beginPopup(const char* id); bool beginContextItem(const char* id); bool beg
 bool beginCombo(const char* id, const char* preview); bool option(const char* label, bool on = false); void heading(const char* label); void endCombo(); // drop-down list
 bool listRow(const char* label, bool on = false, const char* icon = nullptr, const char* note = nullptr); // row of a searchable list
 bool checkbox(const char* id, bool* on);
+bool slider(const char* icon, const char* label, f32* v, f32 lo, f32 hi, const char* format, u32 from, u32 to); // name and value above a coloured track; Ctrl + click types a number
+bool segments(const char* id, const char* const* names, int count, int& now); // one of a few
 bool searchBox(const char* id, string& text, const char* hint, f32 width = -1);
 bool inputText(const char* id, string& text, const char* hint = nullptr, ImGuiInputTextFlags flags = 0);
 bool dragVector(const char* id, f32* v, int n, f32 speed, f32 lo, f32 hi, const char* format); // coloured x, y, z
 void propertyLabel(const char* label, const char* tip = nullptr); // left column of a property table, moves on to the right one
 bool beginProperties(const char* id); void endProperties();
-bool sectionHeader(const char* icon, const char* label, bool* open, bool menu, bool* menuClicked); // component headers
+bool sectionHeader(const char* icon, const char* label, bool* open, bool menu, bool* menuClicked, u32 tint = 0); // component headers
 string pretty(string_view camelCase); // "castShadows" -> "Cast shadows"
 bool matches(string_view text, string_view filter); // case-insensitive
 f32 px(f32 v);       // design units to pixels

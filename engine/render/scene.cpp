@@ -37,7 +37,7 @@ RenderScene::~RenderScene() {
     for (auto& i : m_inst) if (i.skin) { rhi::destroy(i.skin->buffer); s_pool.release(i.skin->blas); } for (rhi::Buffer* b : {&m_lightBuf, &m_aliasBuf, &m_info, &m_scratch, &m_tlas, &m_tlasDesc, &m_boneBuf}) rhi::destroy(*b); for (auto& b : m_infoRead) rhi::destroy(b); m_gpu.shutdown(); m_tables.shutdown(); s_pool.shutdown();
 }
 void RenderScene::setWorld(World* w) {
-    if (!w) { for (u32 k = 0; k < m_head.size(); k++) while (m_head[k] != ~0u) { u32 i = m_head[k]; m_head[k] = m_inst[i].next; removeInstance(i); } m_poses.clear(); std::fill(m_entityModel.begin(), m_entityModel.end(), nullptr); m_queue.clear(); for (auto& c : m_compact) c.clear(); m_landscape.clear(); m_plants.clear(); m_movers.clear(); m_moverOf.clear(); m_copiesAsked.clear(); m_extBase = 0; } m_world = w; m_resync = w != nullptr; }
+    if (!w) { for (u32 k = 0; k < m_head.size(); k++) while (m_head[k] != ~0u) { u32 i = m_head[k]; m_head[k] = m_inst[i].next; removeInstance(i); } m_poses.clear(); std::fill(m_entityModel.begin(), m_entityModel.end(), nullptr); m_queue.clear(); for (auto& c : m_compact) c.clear(); m_landscape.clear(); m_plants.clear(); m_slotCopy.clear(); m_slotsWaiting.clear(); m_movers.clear(); m_moverOf.clear(); m_copiesAsked.clear(); m_extBase = 0; } m_world = w; m_resync = w != nullptr; }
 
 // ---- instances ------------------------------------------------------------------------------------------------------
 const mat4& RenderScene::partMatrix(const Inst& in, mat4& tmp) {
@@ -67,8 +67,8 @@ void RenderScene::addEntity(Entity e) {
     if (r->model.path.rfind("core:", 0) == 0) for (u32 i = 0; i < a->data.materials.size(); i++) if (auto* n = natureMaterial(r->model.path, a->data.materials[i].name)) { if (over.size() <= i) over.resize(i + 1); if (!over[i]) over[i] = n; }
     addModel(e, a, over, r->part, (r->castShadows ? RAYMASK_SHADOW : 0) | (r->visibleInReflections ? RAYMASK_VISIBLE | RAYMASK_SCATTER : 0));
 }
-u32 RenderScene::moverFor(ModelAsset* a, const vector<MaterialAsset*>& over, u32 p) {
-    const ModelPart& part = a->data.parts[p]; const ModelMesh& me = a->data.meshes[part.mesh]; if (part.skin >= 0) return 0xFFFF; string key; bool moves = false; for (auto& q : me.geometries) { const MaterialAsset* m = q.material < over.size() && over[q.material] ? over[q.material] : a->materials[min<size_t>(q.material, a->materials.size() - 1)]; if (m->flags & MAT_CUSTOM_VERTEX) { const custom::Shader* h = custom::byId(m->flags >> 16); if (!h || !h->shared) return 0xFFFF; moves = true; } key += format("%x:%x,", m->id, m->flags); } if (!moves) return 0xFFFF;
+u32 RenderScene::moverFor(ModelAsset* a, const vector<MaterialAsset*>& over, u32 p, bool always) {
+    const ModelPart& part = a->data.parts[p]; const ModelMesh& me = a->data.meshes[part.mesh]; if (part.skin >= 0) return 0xFFFF; string key; bool moves = false; for (auto& q : me.geometries) { const MaterialAsset* m = q.material < over.size() && over[q.material] ? over[q.material] : a->materials[min<size_t>(q.material, a->materials.size() - 1)]; if (m->flags & MAT_CUSTOM_VERTEX) { const custom::Shader* h = custom::byId(m->flags >> 16); if (!always && (!h || !h->shared)) return 0xFFFF; moves = true; } key += format("%x:%x,", m->id, m->flags); } if (!moves) return 0xFFFF;
     key += format("%p:%u:%u", static_cast<void*>(a), a->version, p); if (auto it = m_moverOf.find(key); it != m_moverOf.end()) return it->second; if (m_movers.size() >= 0xFFFE) return 0xFFFF; const u32 n = u32(m_movers.size()); Mover& v = m_movers.emplace_back(); v.model = a; v.over = over; v.part = p; m_moverOf[key] = n; return n;
 }
 void RenderScene::makeCopies() { // the copies somebody asked for, and an end for those nobody has looked at for a while
@@ -119,7 +119,7 @@ void RenderScene::selectLod(u32 i, bool force) {
 }
 // ---- terrain and foliage: chunks are ordinary instances, plants fill a block of the table behind them ----------------
 void RenderScene::replaceChunk(ModelAsset* a) {
-    const u32 k = u32(atoi(a->path.c_str() + 12)); if (k >= m_head.size()) return; for (auto& [id, g] : m_landscape.grounds()) if (g.entity.index() == k && m_world->valid(g.entity)) for (auto& c : g.chunks) if (c.model == a) {
+    for (auto& [id, g] : m_landscape.grounds()) if (const u32 k = g.entity.index(); k < m_head.size() && a->path.compare(4, g.name.size(), g.name) == 0 && m_world->valid(g.entity)) for (auto& c : g.chunks) if (c.model == a) {
         for (u32* l = &m_head[k]; *l != ~0u; l = &m_inst[*l].next) if (m_inst[*l].model == a) { const u32 i = *l; *l = m_inst[i].next; removeInstance(i); break; } if (a->state == AssetState::Ready && m_world->visible(g.entity)) addModel(g.entity, a, {g.material}, -1, RAYMASK_ALL); return; }
 }
 void RenderScene::addPlants(Entity e, Foliage& f) {
@@ -128,21 +128,26 @@ void RenderScene::addPlants(Entity e, Foliage& f) {
         for (u32 p = 0; p < a->data.parts.size(); p++) {
             PlantPart q; q.model = a; q.mesh = a->data.parts[p].mesh; q.transform = a->data.parts[p].transform; const ModelMesh& me = a->data.meshes[q.mesh]; vector<u32> t(me.submeshes, NO_INDEX); bool any = false; for (auto& g : me.geometries) { MaterialAsset* o = g.material < over.size() ? over[g.material] : nullptr; if (o) { t[g.submesh] = o->id; any = true; q.force |= (o->flags & MAT_NONOPAQUE) && !(a->materials[g.material]->flags & MAT_NONOPAQUE); moving |= (o->flags & MAT_CUSTOM_VERTEX) != 0; } }
             if (any) { q.tableCount = me.submeshes; q.table = m_tables.alloc(q.tableCount); for (u32 i = 0; i < q.tableCount; i++) m_tables.edit(q.table + i) = t[i]; }
-            if (moving && a->data.parts[p].skin < 0) for (u32 k = 0; k < Landscape::kPhases; k++) { const u32 i = addModel(e, a, over, i32(p), 0, true, float3(f32(k) * 37.f + 3, 0, f32(k) * 61.f + f32(p) * 5)); if (m_inst[i].skin) q.phase[k] = m_inst[i].skin->mesh; } parts.push_back(q);
+            if (moving) q.mover = u16(moverFor(a, over, p, true)); parts.push_back(q);
         } } m_landscape.refresh();
 }
 void RenderScene::writeSlot(u32 s) {
+    if (m_slotCopy.size() <= s) m_slotCopy.resize(size_t(s) + 4096, ~0u); u32& shows = m_slotCopy[s]; if (shows != ~0u) copyOf(shows).users--, shows = ~0u;
     const Landscape::Slot& q = m_landscape.slots()[s]; gpu::Instance g{}; const Foliage* f = q.model && q.shown ? m_world->get<Foliage>(q.model->entity) : nullptr; auto it = f ? m_plants.find(q.model->entity.id) : m_plants.end();
     if (it != m_plants.end() && q.variant < it->second.size() && q.part < it->second[q.variant].size()) {
         PlantPart& p = it->second[q.variant][q.part]; mat4 m; for (int i = 0; i < 3; i++) m.r[i] = q.world[i]; m.r[3] = {0, 0, 0, 1}; m = m * p.transform; setRows(g.world, m); memcpy(g.prevWorld, g.world, sizeof g.world); g.maxScale = maxScale(m); g.entity = q.model->entity.id; g.materialTable = p.table == ~0u ? NO_INDEX : p.table; g.flags = INST_VISIBLE | (p.force ? INST_FORCE_ALPHA : 0); g.rayMask = f->shadows ? RAYMASK_ALL : 0;
-        if (p.phase[q.phase] != ~0u && q.distance < min(f->radius * .5f, 45.f)) { g.mesh = p.phase[q.phase]; g.flags |= INST_SKINNED; } else { auto& lods = p.model->data.meshes[p.mesh].lods; const f32 limit = max(q.distance, 1.f) * m_cam.pixelAngle * 1.2f / max(g.maxScale, 1e-6f); u32 want = 0; for (u32 l = 1; l < lods.size(); l++) if (lods[l].error < limit) want = l; else break; if (f->shadows) requestBlas(p.model, p.mesh, want); g.mesh = p.model->lods[p.mesh][want].mesh; }
+        auto& lods = p.model->data.meshes[p.mesh].lods; const f32 limit = max(q.distance, 1.f) * m_cam.pixelAngle * clamp(p.model->data.meshes[p.mesh].sphere.w * .6f, 1.2f, 3.2f) / max(g.maxScale, 1e-6f); u32 want = 0; /* in the crown of a tree three pixels do not show */ for (u32 l = 1; l < lods.size(); l++) if (lods[l].error < limit) want = l; else break;
+        if (p.mover != 0xFFFF && q.distance < min(f->radius * .5f, 45.f)) { // near: a copy that moves in the wind, in the level that fits; the still model until it is there
+            const u32 base = p.mover * 16u + q.phase, l = min(want, kCopyLods - 1); if (Copy& c = copyOf(base + l * 4); !c.skin && !c.asked) c.asked = true, m_copiesAsked.push_back(base + l * 4); copyOf(base + l * 4).wanted = rhi::frameIndex(); auto ready = [&](u32 k) { const Copy& c = copyOf(base + k * 4); return c.skin && (c.skin->built || (!m_rays && !c.skin->fresh)) && !c.skin->asleep; }; if (ready(l)) shows = base + l * 4; else { m_slotsWaiting.push_back(s); for (u32 k = 0; k < kCopyLods && shows == ~0u; k++) if (ready(k)) shows = base + k * 4; }
+        }
+        if (shows != ~0u) { Copy& c = copyOf(shows); c.users++; g.mesh = c.skin->mesh; g.flags |= INST_SKINNED; } else { if (f->shadows) requestBlas(p.model, p.mesh, want); g.mesh = p.model->lods[p.mesh][want].mesh; }
     } m_gpu.edit(m_extBase + s) = g;
 }
 void RenderScene::updateLandscape() {
     World& w = *m_world; if (w.owners<Terrain>().empty() && m_landscape.grounds().empty()) return; if (m_landscape.updateGround(w, m_cam.position)) { vector<Entity> v(w.owners<Terrain>().begin(), w.owners<Terrain>().end()); for (Entity e : v) { removeEntity(e); addEntity(e); } m_tlasDirty = m_changed = true; }
     m_slotsDirty.clear(); if (m_landscape.updateFoliage(w, m_cam.position, m_slotsDirty)) m_changed = true; if (!m_landscape.used()) return; const u32 need = u32(m_inst.size()) + 64;
     if (!m_extBase || need > m_extBase) { const u32 from = u32(m_inst.size()); m_extBase = u32(alignUp<u64>(need + need / 4, 1024)); m_gpu.resizeDense(m_extBase + m_landscape.used()); for (u32 i = from; i < m_extBase; i++) m_gpu.edit(i) = {}; m_slotsDirty.resize(m_landscape.used()); for (u32 i = 0; i < m_slotsDirty.size(); i++) m_slotsDirty[i] = i; }
-    if (m_slotsDirty.empty()) return; m_gpu.resizeDense(m_extBase + m_landscape.used()); std::sort(m_slotsDirty.begin(), m_slotsDirty.end()); m_slotsDirty.erase(std::unique(m_slotsDirty.begin(), m_slotsDirty.end()), m_slotsDirty.end()); for (u32 i : m_slotsDirty) if (i < m_landscape.used()) writeSlot(i); m_tlasDirty = true;
+    if (rhi::frameIndex() % 4 == 0) { m_slotsDirty.insert(m_slotsDirty.end(), m_slotsWaiting.begin(), m_slotsWaiting.end()); m_slotsWaiting.clear(); } if (m_slotsDirty.empty()) return; m_gpu.resizeDense(m_extBase + m_landscape.used()); std::sort(m_slotsDirty.begin(), m_slotsDirty.end()); m_slotsDirty.erase(std::unique(m_slotsDirty.begin(), m_slotsDirty.end()), m_slotsDirty.end()); for (u32 i : m_slotsDirty) if (i < m_landscape.used()) writeSlot(i); m_tlasDirty = true;
 }
 bool RenderScene::pose(Entity e, const ModelData*& m, Pose& out) const { if (!m_world || e.index() >= m_entityModel.size() || !m_entityModel[e.index()] || m_entityModel[e.index()]->state != AssetState::Ready) return false; m = &m_entityModel[e.index()]->data; auto it = m_poses.find(e.index()); if (it != m_poses.end() && !it->second.nodes.empty()) out = it->second; else restPose(*m, out); return true; }
 // Every emissive submesh of an instance becomes one light. The shader picks a triangle of the current LOD, so moving and animated meshes need no update here.
@@ -174,7 +179,8 @@ void RenderScene::rebuildLights() {
 void RenderScene::update(const SceneCamera& cam, f32 dt, bool animate) {
     m_cam = cam; m_changed = false; World& w = *m_world; for (u32 i : m_movedLast) if (i < m_inst.size()) { Inst& in = m_inst[i]; gpu::Instance& g = m_gpu.edit(i); memcpy(g.prevWorld, g.world, sizeof g.world); in.moved = false; m_changed = true; } m_movedLast.clear();
     if (m_flagsVersion != g_materialFlagsVersion) { m_flagsVersion = g_materialFlagsVersion; m_resync = true; }
-    if (m_resync) { m_resync = false; for (u32 k = 0; k < m_head.size(); k++) while (m_head[k] != ~0u) { u32 i = m_head[k]; m_head[k] = m_inst[i].next; removeInstance(i); } m_poses.clear(); std::fill(m_entityModel.begin(), m_entityModel.end(), nullptr); w.takeDirty(); w.updateTransforms(); w.takeMoved(); takeChangedModels(); m_plants.clear(); m_movers.clear(); m_moverOf.clear(); m_copiesAsked.clear(); vector<Entity> all; for (Entity e : w.entities()) if (w.has<MeshRenderer>(e) || w.has<Terrain>(e) || w.has<Foliage>(e)) all.push_back(e); for (Entity e : all) addEntity(e); m_landscape.refresh(); m_lightsDirty = m_tlasDirty = true; }
+    if (m_worldGeneration != w.generation()) { m_worldGeneration = w.generation(); m_resync = true; } /* another scene: nothing of the old one stays */
+    if (m_resync) { m_resync = false; for (u32 k = 0; k < m_head.size(); k++) while (m_head[k] != ~0u) { u32 i = m_head[k]; m_head[k] = m_inst[i].next; removeInstance(i); } m_poses.clear(); std::fill(m_entityModel.begin(), m_entityModel.end(), nullptr); w.takeDirty(); w.updateTransforms(); w.takeMoved(); takeChangedModels(); m_plants.clear(); m_movers.clear(); m_moverOf.clear(); m_copiesAsked.clear(); m_slotCopy.clear(); m_slotsWaiting.clear(); vector<Entity> all; for (Entity e : w.entities()) if (w.has<MeshRenderer>(e) || w.has<Terrain>(e) || w.has<Foliage>(e)) all.push_back(e); for (Entity e : all) addEntity(e); m_landscape.refresh(); m_lightsDirty = m_tlasDirty = true; }
     w.updateTransforms();
     const bool lightsExist = !w.owners<Light>().empty() || !m_lights.empty();
     for (Entity e : w.takeDirty()) { const u32 k = e.index(); ModelAsset* was = k < m_entityModel.size() ? m_entityModel[k] : nullptr; auto pose = m_poses.extract(k); removeEntity(e); addEntity(e); if (pose && was && k < m_entityModel.size() && m_entityModel[k] == was) m_poses.insert(std::move(pose)); /* an edited component does not interrupt the movement */ if (lightsExist) m_lightsDirty = true; }

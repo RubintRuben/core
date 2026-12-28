@@ -14,10 +14,10 @@ float3 cacheNormal(Surface s) { return (s.flags & SURF_LOOSE) ? 0 : s.geoNormal;
 float3 mirrored(float3 d, float3 n, float3 gn) { const float3 r = reflect(d, n); const float k = dot(r, gn); return k < 0.02 ? normalize(r + gn * (0.02 - 2 * min(k, 0))) : r; }
 struct Path { float3 origin, dir; float3 T; float cone, spread; uint stage; bool inside, smooth; };
 // Radiance arriving along the path, times its throughput
-float3 tracePath(Path p, uint refreshDice, inout Rng rng, out float hitT) {
+float3 tracePath(Path p, uint refreshDice, inout Rng rng, out float hitT, float clear = 0) {
     const bool useCache = !(g_frame.flags & FRAME_FLAG_NO_CACHE); float3 L = 0, e = 0, shadeT = 0, shadeP = 0, shadeN = 0, shadeA = 0, shadeE = 0, cached = 0; bool shaded = false, fromCache = false, plain = false, insert = false; hitT = 0;
     for (uint i = 0; i < 8; i++) {
-        Hit h = traceClosest(p.origin, p.dir, FLT_BIG, rng.white(), p.stage == STAGE_FOLLOW && p.smooth ? RAYMASK_VISIBLE : RAYMASK_SCATTER) /* blurred light goes straight through clear water */; if (i == 0) hitT = h.valid ? h.t : 1000;
+        Hit h = traceClosest(p.origin, p.dir, FLT_BIG, rng.white(), p.stage == STAGE_FOLLOW && p.smooth ? RAYMASK_VISIBLE : RAYMASK_SCATTER, i == 0 ? clear : 0) /* blurred light goes straight through clear water */; if (i == 0) hitT = h.valid ? h.t : 1000;
         if (!h.valid) { float3 sky = skyRadiance(p.dir, p.stage == STAGE_LAST ? 4 : p.stage == STAGE_SHADE || p.spread > 0.1 ? 3 : 0); if (p.stage == STAGE_LAST) e += sky; else L += p.T * sky; break; }
         p.cone += h.t * p.spread;
         if (useCache && (p.stage != STAGE_FOLLOW || p.spread > BLURRED)) { // what is seen this blurred can take its colour from the cache as well: material shaders are the most expensive part of a hit

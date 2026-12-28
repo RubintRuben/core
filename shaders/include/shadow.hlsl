@@ -32,4 +32,21 @@ float skyVisibility(float3 p, float turn) { // how much of the sky is not hidden
     for (uint i = 0; i < 8; i++) { const float2 o = vogel(i, 8, turn); const float r = 0.25 + 4.5 * dot(o, o); const float2 at = p.xz + normalize(o) * r; const float h = topHeight(SHADOW_TOP, at) - p.y; open += 1 - saturate((h - 0.25 - 0.25 * r) / (0.35 + 0.8 * r)); leaves += topHeight(SHADOW_LEAVES, p.xz + o * 7) - p.y > 1.5 ? 1 : 0; }
     return open / 8 * above * (1 - 0.055 * leaves);
 }
+// ---- which part of the sky a place sees, for any direction: cells around the camera, see passes/skyopen.hlsl ----
+#define OPEN_CELLS int3(64, 32, 64)
+#define OPEN_CELL 0.75 // metres
+float openShare(float3 p) { // the share of the sky that a place in the air sees; one lookup
+    const float plain = topHeight(SHADOW_TOP, p.xz) > p.y + 0.3 ? 0.3 : 1; if (g_frame.openCells.w == 0) return plain; const float3 c = p / OPEN_CELL - float3(g_frame.openCells.xyz); if (any(c < 1) || any(c > float3(OPEN_CELLS) - 1)) return plain; Texture3D<float4> t = ResourceDescriptorHeap[g_frame.openMap]; return t.SampleLevel(s_wrap, p / (OPEN_CELL * float3(OPEN_CELLS)), 0).w;
+}
+bool glowOnTheWay(float3 p, float3 n, float3 d, float from, float turn, out float3 light, out float hit) { // the first cell in this direction in which the camera has seen a surface. n: cells beside the surface at p do not count
+    light = 0; hit = 0; if (g_frame.openCells.w == 0) return false; Texture3D<float4> t = ResourceDescriptorHeap[g_frame.glowMap]; float a = max(from, OPEN_CELL * 0.8) + turn * 0.5;
+    for (uint i = 0; i < 16; i++) { const int3 c = int3(floor((p + d * a) / OPEN_CELL)); if (any(c < g_frame.openCells.xyz) || any(c >= g_frame.openCells.xyz + OPEN_CELLS)) return false; if (dot((float3(c) + 0.5) * OPEN_CELL - p, n) > OPEN_CELL * 0.6) { const float4 v = t[c & (OPEN_CELLS - 1)]; if (v.a > 0) { light = v.rgb; hit = a; return true; } } a += 0.5 + a * 0.06; } return false;
+}
+float openness(float3 p, float3 n, float3 d, float turn) { // n: normal of the surface at p, or the direction in which there is free space
+    const float plain = d.y > -0.05 ? skyVisibility(p, turn) : 0; if (g_frame.openCells.w == 0) return plain; Texture3D<float4> t = ResourceDescriptorHeap[g_frame.openMap]; Texture3D<uint> aT = ResourceDescriptorHeap[g_frame.openAge];
+    const float3 eye = normalize(g_frame.cameraPos.xyz - p), q = (p + n * 0.2 + eye * 0.15) / OPEN_CELL - 0.5; /* the way to the eye is free as well */ const int3 b = int3(floor(q)); const float3 f = q - b; float4 sum = 0; float w = 0, age = 0;
+    for (uint i = 0; i < 8; i++) { const int3 o = int3(i & 1, i >> 1 & 1, i >> 2), c = b + o; if (any(c < g_frame.openCells.xyz) || any(c >= g_frame.openCells.xyz + OPEN_CELLS)) continue; const float3 k = lerp(1 - f, f, float3(o)); const float3 to = (float3(c) + 0.5) * OPEN_CELL - p; const float v = (k.x * k.y * k.z + 0.002) * (saturate(dot(to, n) * 6) + 1e-4) * (saturate(dot(to, eye) * 4 + 0.25) + 1e-3); /* cells behind the surface see something else */ const int3 at = c & (OPEN_CELLS - 1); sum += t[at] * v; age += float(aT[at]) * v; w += v; }
+    if (w <= 0) return plain; sum /= w; age /= w; const float3 m = sum.xyz; const float c = sum.w; // the line that fits best to what the 64 directions said
+    return lerp(plain, d.y > -0.05 ? saturate(4 * c - 6 * m.y + 3 * (m.x * d.x + m.z * d.z) + (12 * m.y - 6 * c) * max(d.y, 0)) : 0, saturate(age / 12 - 0.3));
+}
 #endif

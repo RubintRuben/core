@@ -14,7 +14,7 @@ struct Surface {
     float3 f0() { return lerp(sq((ior - 1) / (ior + 1)).xxx, baseColor, metallic); }
 };
 // The channel of the refractive index also holds the translucency: nothing has both
-float packIor(Surface s) { return s.transmission <= 0 && s.metallic < 0.5 && s.translucency > 0.02 ? 0.62 + 0.38 * saturate(s.translucency) : saturate((s.ior - 1) / 1.5); }
+float packIor(Surface s) { return s.transmission <= 0 && s.metallic < 0.5 && (s.translucency > 0.02 || (s.flags & SURF_LOOSE)) ? 0.62 + 0.38 * clamp(s.translucency, 0.03, 1) : saturate((s.ior - 1) / 1.5); }
 void unpackIor(float w, float transmission, out float ior, out float translucency) { const bool leaf = transmission <= 0 && w > 0.62; translucency = leaf ? (w - 0.62) / 0.38 : 0; ior = leaf ? 1.4 : 1 + w * 1.5; }
 struct TexFootprint { float2 ddx, ddy; float lod; bool grad; }; // gradients for primary hits, ray cone LOD for secondary hits
 float4 sampleTex(uint tex, float2 uv, TexFootprint f) {

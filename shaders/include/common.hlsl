@@ -57,7 +57,7 @@ struct Rng {
         state = pcg(state + dim * 0x9E3779B9u); dim++;
         return frac(float(state >> 8) * (1.0 / 16777216.0) + float(frame & 1023u) * 0.61803398875);
     }
-    float white() { state = pcg(state); return float(state >> 8) * (1.0 / 16777216.0); }
+    float white() { state = pcg(state); return float(pcg(state ^ frame * 0x9E3779B9u) >> 8) * (1.0 / 16777216.0); } // another number in every frame, and the sequences of next() stay as they are
     float2 next2() { // R2 sequence
         state = pcg(state + dim * 0x9E3779B9u); uint s2 = pcg(state); dim++;
         return frac(float2(state >> 8, s2 >> 8) * (1.0 / 16777216.0) + float(frame & 1023u) * float2(0.75487766625, 0.56984029100));

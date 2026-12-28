@@ -29,6 +29,9 @@ struct Entry { string name; string path; bool directory; u64 size; u64 mtime; };
 CORE_API vector<Entry> list(string_view dir, bool recursive = false);
 CORE_API u64 modifiedTime(string_view path); // 0 when missing
 CORE_API u64 fileSize(string_view path);
+CORE_API f64 age(string_view path); // days since it was last written, 0 when missing
+CORE_API bool touch(string_view path); // written now
+CORE_API bool removeFile(string_view path);
 
 CORE_API string executableDir();
 CORE_API string localAppData(); // %LOCALAPPDATA%/CoreEngine

@@ -1261,7 +1261,7 @@ def test_package():
         scene.save scenes/flat.scene""")
     (P / 'assets/table.bin').write_bytes(b'data of the game')
     settings = json.loads((P / 'project.json').read_text('utf8'))
-    settings['include'] = ['assets/table.bin']
+    settings['include'] = ['assets/table.bin', 'assets/coin.png']  # game code may read pixels
     (P / 'project.json').write_text(json.dumps(settings))
     r = cli('package', P, '--out', out, timeout=240)
     assert r.returncode == 0 and list(out.glob('*.exe')), r.stdout + r.stderr
@@ -1273,7 +1273,7 @@ def test_package():
         inside = {n: z.read(n) for n in z.namelist()}  # this checks the sums, too
     assert inside == {f'{out.name}/{f.relative_to(out).as_posix()}': f.read_bytes() for f in out.rglob('*') if f.is_file()}, 'the zip has to be the same as the folder'
     assert not any(f.endswith(('.pdb', '.lib', '.cpp', '.hlsl')) for f in files), files
-    assert (out / 'data/assets/table.bin').exists(), 'include in project.json'
+    assert (out / 'data/assets/table.bin').exists() and (out / 'data/assets' / 'coin.png').exists(), 'include in project.json'
     text = (out / 'licenses.txt').read_text('utf8')
     assert all(x in text.lower() for x in ('nvidia', 'jolt', 'fsr', 'miniaudio')), 'licenses.txt'
     mb = sum(f.stat().st_size for f in out.rglob('*') if f.is_file()) / 1e6

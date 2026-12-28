@@ -8,11 +8,16 @@
 #define CACHE_MOST 1024u // samples of one frame that a cell adds up, more could overflow the 32 bits (64 * 16384 each)
 struct CacheKey { uint slot, check; float cell; };
 float cacheCellSize(float3 p) { float d = distance(p, g_frame.cameraPos.xyz); return g_frame.cacheCell * exp2(floor(log2(max(d * 0.125, 1)))); }
-// n = 0: loose leaves. A forest of them would fill the whole table with one cell per direction, and their light evens out anyway
-CacheKey cacheKey(float3 p, float3 n) {
-    const bool loose = all(n == 0); CacheKey k; k.cell = cacheCellSize(p) * (loose ? 4 : 1); int3 c = int3(floor(p / k.cell)); float3 a = abs(n); uint face = loose ? 6 : a.x > a.y && a.x > a.z ? (n.x > 0 ? 0 : 1) : a.y > a.z ? (n.y > 0 ? 2 : 3) : (n.z > 0 ? 4 : 5);
+CacheKey cacheKeyAt(float3 p, float cell, uint face) {
+    CacheKey k; k.cell = cell; const int3 c = int3(floor(p / cell));
     uint lod = asuint(k.cell) >> 20, h = pcg(uint(c.x) + pcg(uint(c.y) + pcg(uint(c.z) + pcg(face + lod * 7)))); k.slot = (h % (g_frame.cacheSize / CACHE_BUCKET)) * CACHE_BUCKET; k.check = max(pcg(h ^ uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u ^ face * 2654435761u), 1); return k;
 }
+// n = 0: loose leaves. A forest of them would fill the whole table with one cell per direction, and their light evens out anyway
+CacheKey cacheKey(float3 p, float3 n) {
+    const bool loose = all(n == 0); float3 a = abs(n); return cacheKeyAt(p, cacheCellSize(p) * (loose ? 4 : 1), loose ? 6 : a.x > a.y && a.x > a.z ? (n.x > 0 ? 0 : 1) : a.y > a.z ? (n.y > 0 ? 2 : 3) : (n.z > 0 ? 4 : 5));
+}
+// The air itself, for fog: how bright it is all around, one value for a wide piece of it. Under a roof the pieces are small and separate from those outside, so that no light leaks in
+CacheKey cacheKeyAir(float3 p, bool roof) { return cacheKeyAt(p, cacheCellSize(p) * (roof ? 4 : 12), roof ? 8 : 7); }
 // What the surfaces in a cell look like on average: albedo and what they emit. With it, blurred light needs no material shader where a ray ends.
 // x: 10 bits per channel of the square root, 2 bits state (0 = not known, 1 = ask the material: smooth, metal or a lamp, 2 = good). y: shared exponent.
 uint packGlow(float3 v) { v = clamp(v, 0, 65000); const float m = max(max3(v), 1e-6), e = clamp(ceil(log2(m)), -15, 16), k = 511 / exp2(e); const uint3 q = uint3(round(v * k)); return q.x | q.y << 9 | q.z << 18 | uint(e + 15) << 27; }
@@ -30,6 +35,10 @@ float4 cacheLookup(float3 p, float3 n, inout Rng rng, out uint at) {
     }
     return best;
 }
+float4 cacheAir(float3 p, bool roof, inout Rng rng) { // mean radiance from all directions, w = confidence
+    RWStructuredBuffer<uint4> rad = ResourceDescriptorHeap[g_frame.cacheRadiance]; const float cell = cacheKeyAir(p, roof).cell;
+    for (uint k = 0; k < 2; k++) { const CacheKey key = cacheKeyAir(k ? p : p + (float3(rng.white(), rng.white(), rng.white()) - 0.5) * cell, roof); const uint i = cacheFind(key); if (i < CACHE_BUCKET) { const uint4 v = rad[key.slot + i]; if ((v.w & 255) > 3) return float4(asfloat(v.rgb), v.w & 255); } } return 0;
+}
 float4 cacheLookup(float3 p, float3 n, inout Rng rng) { uint at; return cacheLookup(p, n, rng, at); }
 void cacheInsert(float3 p, float3 n, float3 value, float3 albedo, float3 glow, bool plain, float dither) {
     CacheKey k = cacheKey(p, n); RWByteAddressBuffer keys = ResourceDescriptorHeap[g_frame.cacheKeys]; RWStructuredBuffer<uint4> acc = ResourceDescriptorHeap[g_frame.cacheAccum];
@@ -39,5 +48,9 @@ void cacheInsert(float3 p, float3 n, float3 value, float3 albedo, float3 glow, b
             RWStructuredBuffer<uint2> col = ResourceDescriptorHeap[g_frame.cacheColors]; float3 a, e; if (prev != 0 && cacheColor(k.slot + i, a, e)) { albedo = lerp(a, albedo, 0.1); glow = lerp(e, glow, 0.1); } const uint3 q = uint3(min(sqrt(saturate(albedo)) * 1023 + dither, 1023)); if (prev == 0 || plain || col[k.slot + i].x >> 30 != 1) col[k.slot + i] = uint2(q.x | q.y << 10 | q.z << 20 | (plain ? 2u : 1u) << 30, packGlow(glow));
             uint3 v = uint3(min(value * g_frame.exposure, 64) * CACHE_SCALE); uint count; InterlockedAdd(acc[k.slot + i].w, 1, count); if (count < CACHE_MOST) { InterlockedAdd(acc[k.slot + i].x, v.x); InterlockedAdd(acc[k.slot + i].y, v.y); InterlockedAdd(acc[k.slot + i].z, v.z); } return; }
     }
+}
+void cacheInsertAir(float3 p, bool roof, float3 value) {
+    const CacheKey k = cacheKeyAir(p, roof); RWByteAddressBuffer keys = ResourceDescriptorHeap[g_frame.cacheKeys]; RWStructuredBuffer<uint4> acc = ResourceDescriptorHeap[g_frame.cacheAccum];
+    for (uint i = 0; i < CACHE_BUCKET; i++) { uint prev; keys.InterlockedCompareExchange((k.slot + i) * 4, 0, k.check, prev); if (prev == 0 || prev == k.check) { const uint3 v = uint3(min(value * g_frame.exposure, 64) * CACHE_SCALE); uint count; InterlockedAdd(acc[k.slot + i].w, 1, count); if (count < CACHE_MOST) { InterlockedAdd(acc[k.slot + i].x, v.x); InterlockedAdd(acc[k.slot + i].y, v.y); InterlockedAdd(acc[k.slot + i].z, v.z); } return; } }
 }
 #endif

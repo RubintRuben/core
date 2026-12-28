@@ -1,4 +1,5 @@
 #include "assets/image.h"
+#include "assets/assets.h"
 #include "base/file.h"
 #include "base/jobs.h"
 #include "basisu_transcoder.h"
@@ -119,7 +120,7 @@ bool decodeImage(span<const u8> b, string_view hint, Image& o, string& err, bool
     if (u8* p = stbi_load_from_memory(b.data(), len, &w, &h, &n, 4)) { o.width = u32(w); o.height = u32(h); o.pixels.assign(p, p + size_t(w) * h * 4); stbi_image_free(p); return true; }
     return decodeWic(b, o, err);
 }
-bool loadImage(string_view path, Image& o, string& err, bool keep) { fs::MappedFile f; if (!f.open(path)) { err = "cannot open " + string(path); return false; } return decodeImage({f.data(), f.size()}, fs::extension(path), o, err, keep); }
+bool loadImage(string_view path, Image& o, string& err, bool keep) { fs::MappedFile f; if (!f.open(path) && !f.open(assets::sourcePath(path))) { /* game code may give the path in the project */ err = "cannot open " + string(path); return false; } return decodeImage({f.data(), f.size()}, fs::extension(path), o, err, keep); }
 bool savePng(string_view path, u32 w, u32 h, const void* px) {
     int len = 0; stbi_write_png_compression_level = 5; u8* p = stbi_write_png_to_mem(static_cast<const u8*>(px), int(w * 4), int(w), int(h), 4, &len); if (!p) return false; bool ok = fs::writeFile(path, p, size_t(len)); free(p); return ok;
 }

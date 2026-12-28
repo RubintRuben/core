@@ -20,10 +20,10 @@ struct Survivor { Reservoir r; float wSum, target; LightSample ls; BrdfEval b; }
 bool lightsAreFew() { return g_frame.lightCount <= 4 && g_frame.meshLightCount == 0; } // look at all of them and do without the reuse
 Survivor candidates(uint2 px, Surface s, float3 v, inout Rng rng) {
     Survivor o; o.r.light = NO_INDEX; o.r.prim = 0; o.r.u = 0; o.r.W = 0; o.r.M = 1; o.wSum = o.target = 0; o.ls.irradiance = 0; o.ls.dir = s.normal; o.ls.dist = 0; o.b.diffuse = o.b.specular = 0; LightSample ls; BrdfEval b;
-    const bool few = lightsAreFew(); const uint M = few ? g_frame.lightCount : 4;
+    const bool few = lightsAreFew(); const uint M = few ? g_frame.lightCount : 4; float xi = rng.next(); // one number makes all the choices, so that over the frames every lamp gets its share evenly
     for (uint i = 0; i < M; i++) {
         LightPick k; if (few) { k.light = i; k.prim = 0; k.invPdf = M; k.L = loadLight(i); } else k = pickTileLight(g.lightTiles, px, rng); if (!lightMatters(k.L, s.position, s.normal, v, max3(s.f0()), sq(s.roughness))) continue;
-        float2 u = rng.next2(); float p = targetFunction(s, v, k.L, k.prim, u, ls, b), w = p * k.invPdf / M; o.wSum += w; if (w > 0 && rng.white() * o.wSum < w) { o.r.light = k.light; o.r.prim = k.prim; o.r.u = u; o.target = p; o.ls = ls; o.b = b; }
+        float2 u = rng.next2(); float p = targetFunction(s, v, k.L, k.prim, u, ls, b), w = p * k.invPdf / M; o.wSum += w; if (w <= 0) continue; const float a = w / o.wSum; if (xi >= a) xi = (xi - a) / max(1 - a, 1e-6); else { xi /= a; o.r.light = k.light; o.r.prim = k.prim; o.r.u = u; o.target = p; o.ls = ls; o.b = b; }
     }
     o.r.W = o.target > 0 ? o.wSum / o.target : 0; return o;
 }
@@ -62,19 +62,17 @@ Surface loadSurface(uint2 px, float depth) {
     }
     if (g_frame.lightCount > 0) { RWTexture2D<uint4> outR = ResourceDescriptorHeap[g.reservoir]; outR[px] = packReservoir(o1.r); }
 
-    oD[px] = float4(toHalf(diffuse), 0); oS[px] = float4(toHalf(clampFirefly(specular, 500)), 0); // not divided by the specular albedo yet
+    if (g.rays == 2) specular /= lerp(max(specularAlbedo(s.f0(), max(dot(s.normal, v), 1e-3), s.roughness), 0.02), 1, s.transmission);
+    oD[px] = float4(toHalf(diffuse), 0); oS[px] = float4(toHalf(clampFirefly(specular, 500)), 0); // with other settings not divided by the specular albedo yet
 }
 
 // Which pixels get a path of their own in this frame. They are written to a list, eight by eight, so that the GPU does not spend time on the others
 groupshared uint gs_count, gs_first;
 [numthreads(8, 8, 1)] void choose(uint2 px : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
-    if (gi == 0) { gs_count = 0; gs_first = 0; } GroupMemoryBarrierWithGroupSync(); RWTexture2D<float4> tD = ResourceDescriptorHeap[g.halfD]; bool own = false; uint slot = 0;
+    if (gi == 0) { gs_count = 0; gs_first = 0; } GroupMemoryBarrierWithGroupSync(); bool own = false; uint slot = 0;
     if (px.x < uint(g_frame.renderW) && px.y < uint(g_frame.renderH)) {
-        Texture2D<float> depthT = ResourceDescriptorHeap[g.depth], pd = ResourceDescriptorHeap[g.prevDepth]; const float depth = depthT[px]; if (depth > 0) {
-            Texture2D<float4> mT = ResourceDescriptorHeap[g.material], hM = ResourceDescriptorHeap[g.moments]; Texture2D<float2> motion = ResourceDescriptorHeap[g.motion]; const float4 m = mT[px]; const int2 q = int2(floor(float2(px) + 0.5 + motion[px])); bool settled = false;
-            if (g_frame.historyValid && m.x > 0.4 && m.y <= 0 && m.z <= 0 && all(q >= 0) && q.x < int(g_frame.renderW) && q.y < int(g_frame.renderH)) settled = abs(pd[q] - depth) < 0.1 * depth && min(hM[q].z, hM[q].w * 2) >= 16;
-            static const uint turn[4] = {0, 3, 1, 2}; own = settled ? ((px.x & 1) | (px.y & 1) << 1) == turn[g_frame.frameIndex & 3] : ((px.x + px.y + g_frame.frameIndex) & 1) == 0; }
-        if (!own) tD[px] = float4(0, 0, 0, -1);
+        Texture2D<float> depthT = ResourceDescriptorHeap[g.depth]; const float depth = depthT[px]; if (depth > 0) {
+            Texture2D<float4> mT = ResourceDescriptorHeap[g.material]; const float4 m = mT[px]; own = m.x < 0.45 || m.y > 0 || m.z > 0; }
     }
     if (own) InterlockedAdd(gs_count, 1, slot); GroupMemoryBarrierWithGroupSync(); RWByteAddressBuffer a = ResourceDescriptorHeap[g.args];
     if (gi == 0 && gs_count) { uint first, old; a.InterlockedAdd(12, gs_count, first); gs_first = first; a.InterlockedMax(0, (first + gs_count + 63) / 64, old); a.InterlockedMax(4, 1, old); a.InterlockedMax(8, 1, old); } GroupMemoryBarrierWithGroupSync();
@@ -87,15 +85,15 @@ groupshared uint gs_count, gs_first;
     if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return;
     Texture2D<float> depthT = ResourceDescriptorHeap[g.depth]; float depth = depthT[px]; if (depth <= 0) return;
     RWTexture2D<float4> oD = ResourceDescriptorHeap[g.outDiffuse], oS = ResourceDescriptorHeap[g.outSpecular]; Surface s = loadSurface(px, depth); float3 v = normalize(g_frame.cameraPos.xyz - s.position), o = offsetRay(s.position, s.geoNormal);
-    float nv = max(dot(s.normal, v), 1e-3), hitD = 0, hitS = 0; float3 diffuse = g.rays ? 0 : oD[px].rgb, specular = g.rays ? 0 : oS[px].rgb; Rng rng = makeRng(px, g_frame.frameIndex, 2), w = makeRngWhite(px, g_frame.frameIndex, 1); rng.state = pcg(rng.state);
+    float nv = max(dot(s.normal, v), 1e-3), hitD = 0, hitS = 0; float3 diffuse = g.rays ? 0 : oD[px].rgb, specular = g.rays ? 0 : oS[px].rgb; const bool shiny = g.rays == 2; /* only what mirrors: the probes do the rest */ Rng rng = makeRng(px, g_frame.frameIndex, 2), w = makeRngWhite(px, g_frame.frameIndex, 1); rng.state = pcg(rng.state);
     const uint wide = g.rays == 2 ? 2 : 1, dice = pcg(px.x / (8 * wide) + pcg(px.y / (4 * wide) + pcg(g_frame.frameIndex))) & 15; // 8x4 pixels refresh the cache together: GPUs run 32 pixels in lockstep, one long path makes all of them wait
     float3 specA = max(specularAlbedo(s.f0(), nv, s.roughness), 0.02), refracted = 0; uint paths = 1; bool isDiffuse = false; float limit = 50, F = 1, kD = 0;
     Path p; p.origin = o; p.dir = mirrored(-v, s.normal, s.geoNormal); p.T = 1; p.cone = depth * g_frame.pixelSpread; p.spread = g_frame.pixelSpread; p.stage = STAGE_FOLLOW; p.inside = false; p.smooth = true;
     if (s.transmission > 0 && rng.next() < s.transmission) { F = fresnelDielectric(nv, 1 / s.ior); refracted = refract(-v, s.normal, 1 / s.ior); p.T = F; if (F < 0.12) p.spread = max(p.spread, BLURRED * 1.01); /* a tenth of the picture: colours from the cache will do */ paths = F < 1 && dot(refracted, refracted) > 0.5 ? 2 : 1; }
     else {
-        float pc = 0.3 * s.clearcoat, Fc = fresnel(0.04, nv).x * s.clearcoat, kb = (1 - Fc) / (1 - pc), ps = specularProbability(s, nv), xi = rng.next(); float2 u = rng.next2();
+        const float own = shiny ? 1 - smoothstep(0.35, 0.45, s.roughness) : 1; float pc = shiny && own <= 0 ? 1 : 0.3 * s.clearcoat, Fc = fresnel(0.04, nv).x * s.clearcoat, kb = own * (1 - Fc) / max(1 - pc, 1e-3), ps = shiny ? 1 : specularProbability(s, nv), xi = rng.next(); float2 u = rng.next2();
         if (xi < pc) p.T = Fc / pc;
-        else if ((xi - pc) / (1 - pc) < ps) { float3 l, wt; float pdf; if (sampleSpecular(s, v, u, l, wt, pdf)) { p.dir = l; p.T = wt * kb / ps; p.spread += s.roughness * s.roughness * 0.5; p.smooth = s.roughness < LIGHT_RAY_ROUGHNESS; limit = lerp(50, 12, s.roughness); } else paths = 0; }
+        else if (shiny || (xi - pc) / (1 - pc) < ps) { float3 l, wt; float pdf; if (sampleSpecular(s, v, u, l, wt, pdf)) { p.dir = l; p.T = wt * kb / ps; p.spread += s.roughness * s.roughness * 0.5; p.smooth = s.roughness < LIGHT_RAY_ROUGHNESS; limit = lerp(50, 12, s.roughness); } else paths = 0; }
         else { p.dir = toWorld(cosineSample(u), s.normal); p.spread = 0.1; p.stage = STAGE_SHADE; p.smooth = false; isDiffuse = true; limit = 30; kD = saturate(1 - luminance(specA)) * kb / (1 - ps); if (dot(p.dir, s.geoNormal) <= 0) paths = 0; }
     }
     for (uint n1 = 0; n1 < paths; n1++) {
@@ -103,6 +101,7 @@ groupshared uint gs_count, gs_first;
         float hit; const float3 L = clampFirefly(tracePath(p, dice, w, hit), limit); if (isDiffuse) { diffuse += L * kD; hitD = hit; } else { specular += L; hitS = hit; }
     }
     diffuse = toHalf(diffuse); specular = toHalf(specular / lerp(specA, 1, s.transmission));
+    if (shiny) { oS[px] = float4(toHalf(oS[px].rgb + specular), hitS); return; }
     if (g.rays) { RWTexture2D<float4> tD = ResourceDescriptorHeap[g.halfD], tS = ResourceDescriptorHeap[g.halfS]; tD[px] = float4(diffuse, hitD); tS[px] = float4(specular, hitS); } else { oD[px] = float4(diffuse, hitD); oS[px] = float4(specular, hitS); }
 }
 // With half of the rays: pixels without a path of their own take the light of the four around them, as far as those lie on the same surface

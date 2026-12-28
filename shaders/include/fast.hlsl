@@ -18,8 +18,8 @@ bool screenRay(Texture2D<float> depth, float3 p, float3 d, float dither, uint st
         a = b;
     } return false;
 }
-float3 farReflection(float3 p, float3 d, float rough, float open, float turn) { // what the picture does not show: the sky, unless the maps from above know something in the way
-    float block = 0; if (g_frame.shadowMap != NO_INDEX && d.y < 0.9) for (uint i = 0; i < 6; i++) { const float t = 30 * sq((i + 0.3 + 0.7 * turn) / 6); const float3 q = p + d * t; if (max(topHeight(SHADOW_TOP, q.xz), topHeight(SHADOW_LEAVES, q.xz) - 0.4) > q.y + 0.1 + 0.02 * t) { block = 1; break; } }
-    const float3 sky = skyRadiance(d, rough * 5), solid = ambientLight(-d, 0.45) * float3(0.13, 0.15, 0.07); return lerp(sky, solid, block) * lerp(1, saturate(open * 1.6), 0.7);
+float3 farReflection(float3 p, float3 n, float3 d, float rough, float turn, float3 solid) { // what the picture does not show: the sky, unless something is in the way. solid: light of what hides it
+    { float3 seen; float hit; if (glowOnTheWay(p, n, d, 0, turn, seen, hit)) solid = seen; } float open = openness(p, n, d, turn); if (g_frame.shadowMap != NO_INDEX && d.y < 0.9 && open > 0) for (uint i = 0; i < 6; i++) { const float t = 30 * sq((i + 0.3 + 0.7 * turn) / 6); const float3 q = p + d * t; if (max(topHeight(SHADOW_TOP, q.xz), topHeight(SHADOW_LEAVES, q.xz) - 0.4) > q.y + 0.1 + 0.02 * t) { open = 0; break; } }
+    return lerp(solid, skyRadiance(d, rough * 5), open);
 }
 #endif

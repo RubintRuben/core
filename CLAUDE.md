@@ -52,7 +52,7 @@ Metres, seconds, kilograms, degrees. Right handed, +Y up, -Z forward, +X right. 
 ## Files
 
 ```
-project.json     name, startScene, window {width,height,fullscreen,vsync}, render {RenderSettings}, input {action: "Space PadA"}, include [extra files for the package], icon (a picture), package {dlss,rayReconstruction,fsr,zip: true/false}
+project.json     name, startScene, window {width,height,fullscreen,vsync}, render {RenderSettings}, input {action: "Space PadA"}, include [extra files or folders for the package], icon (a picture), package {dlss,rayReconstruction,fsr,zip: true/false}
 scenes/*.scene   {"core":1,"entities":[{"id":1,"name":"Box","position":[0,1,0],"rotation":[0,45,0],"scale":[1,1,1],"components":{"MeshRenderer":{"model":"assets/a.glb"}},"children":[...]}]}
 *.prefab         one entity in the same form                 prefab.save Box assets/box.prefab · spawn assets/box.prefab 0,1,0
 *.mat            {"baseColor":[r,g,b,a],"roughness":.5,"metallic":0,"baseTexture":"assets/a.png",...}      schema Material
@@ -93,7 +93,7 @@ Registered fields appear in the editor, in scenes and in saved games; `State{}` 
 
 ## What costs time (RTX 2060 SUPER, 1080p, DLSS Performance)
 
-Ray tracing off (`render lighting=Fast`) is about twice as fast. City with 20 000 objects and 500 lamps 100 to 115 fps, with 100 000 objects 90, showcase 140. Of 8 ms ray traced light takes 3, DLSS 2, the denoiser 2: nearly constant, the number of objects hardly matters. Terrain with 56 000 plants 150 fps and more at 720p. Cheap: decals 0.01 ms, 100 traced sounds 0.2 ms, 1700 particles 0.1 ms, volumetric fog 0.4 ms, depth of field 0.2 ms, motion blur 0.1 ms, 300 animated people below 1 ms, 3000 walking agents 2 ms.
+Ray tracing off (`render lighting=Fast`) saves a third of the time, in a dense forest a tenth. City with 20 000 objects and 500 lamps 100 to 115 fps, with 100 000 objects 90, showcase 140. Of 8 ms ray traced light takes 3, DLSS 2, the denoiser 2: nearly constant, the number of objects hardly matters. Terrain with 56 000 plants 150 fps and more at 720p. Dense forest with 29 000 plants and a first person weapon 100 to 110. Cheap: decals 0.01 ms, 100 traced sounds 0.2 ms, 1700 particles 0.1 ms, volumetric fog 0.4 ms, depth of field 0.2 ms, motion blur 0.1 ms, 300 animated people below 1 ms, 3000 walking agents 2 ms.
 Rules: many different lamps are fine. Repeat models instead of making new ones. Agents without a CharacterController are far cheaper. `shadows:false` for dense grass. 2D runs at several hundred fps.
 
 ## Not there

@@ -25,7 +25,7 @@ float phase(float c) { const float k = g_frame.fogAnisotropy; return (1 - k * k)
     const bool even = g_frame.fogBoxCount == 0; const float3 c = g_frame.cameraPos.xyz + mid * lerp(da, db, 0.5); float3 glow = 0; float4 m = density(c, distance(c, g_frame.cameraPos.xyz), glow), past = 0; bool known = false, fresh = false; if (even && m.w <= 0) { o[id] = 0; return; }
     if (!g.reset) { // Colour and density are stored together, and a hidden cell has neither: the quotient is the light of those neighbours that are known. A cell that comes into view starts with the light of the one before it instead of a single noisy ray
         const float4 q = mul(g_frame.prevWorldToClipNoJitter, float4(c, 1)); float3 w = float3(q.x / q.w * 0.5 + 0.5, 0.5 - q.y / q.w * 0.5, sqrt(saturate(distance(c, g_frame.prevCameraPos.xyz) / g_frame.fogRange)));
-        fresh = any(w.xy <= 0) || any(w.xy >= 1); w.xy = saturate(w.xy); /* what just turned into view goes on from the edge of the last picture */ if (q.w > 0 && w.z > 0 && w.z < 1) { Texture3D<float4> h = ResourceDescriptorHeap[g.history]; for (uint n1 = 0; n1 < 4 && !known; n1++) { past = h.SampleLevel(s_clamp, w, 0); known = past.w > 1e-6; w.z -= 1.0 / g.d; } if (known) { const float d1 = even ? m.w : max(past.w, m.w * 0.5); past = float4(past.rgb / past.w * d1, d1); } } }
+        fresh = any(w.xy <= 0) || any(w.xy >= 1); w.xy = saturate(w.xy); /* what just turned into view goes on from the edge of the last picture */ if (q.w > 0 && w.z > 0 && w.z < 1) { Texture3D<float4> h = ResourceDescriptorHeap[g.history]; for (uint n1 = 0; n1 < 4 && !known; n1++) { past = h.SampleLevel(s_clamp, w, 0); known = past.w > 1e-6; w.z -= 1.0 / g.d; } if (known) { const float d1 = even ? m.w : max(past.w, m.w * 0.5); past = float4(past.rgb / past.w * d1 * (g_frame.exposure / max(g_frame.prevExposure, 1e-9)), d1); } } }
     static const uint turn[4] = {0, 3, 1, 2}; if (known && !fresh && (((id.x ^ id.z) & 1) | ((id.y ^ (id.z >> 1)) & 1) << 1) != turn[g_frame.frameIndex & 3]) { o[id] = past; return; } // one cell of four is new in every frame
     // Only the part of a cell that the camera sees counts. Without that, sunlit fog from outside would shine through the walls of a room as pale spots
     Rng rng = makeRngWhite(id.xy, g_frame.frameIndex, 300 + id.z); Texture2D<float> seen = ResourceDescriptorHeap[g.depth]; float3 dir = mid; float end = db; bool open = false;
@@ -42,13 +42,15 @@ float phase(float c) { const float k = g_frame.fogAnisotropy; return (1 - k * k)
 #endif
         }
 #ifdef FAST
-        L += (skyLight(float3(0, 1, 0)) * 0.5 + g_frame.groundColor.rgb * 0.5) * (topHeight(SHADOW_TOP, p.xz) > p.y + 0.3 ? 0.3 : 1);
+        L += (skyLight(float3(0, 1, 0)) * 0.5 + g_frame.groundColor.rgb * 0.5) * openShare(p);
 #else
-        if ((pcg(id.x + pcg(id.y + pcg(id.z + g_frame.frameIndex))) & 1) == 0) { const float z = rng.white() * 2 - 1, a = rng.white() * 2 * PI; const float3 d = float3(sqrt(1 - z * z) * float2(cos(a), sin(a)), z); const Hit h = traceClosest(p, d, FLT_BIG, rng.white(), RAYMASK_SCATTER); float3 r;
-            if (!h.valid) r = skyRadiance(d, 3); else { float3 n, a, glow, through; uint flags, cell; hitPlace(h.instance, h.geometry, h.prim, d, n, flags, through); const float4 c = cacheLookup(p + d * h.t, n, rng, cell); if (!cacheColor(cell, a, glow) || c.w <= 0) { a = 0.3; glow = 0; } r = a * c.rgb + glow; } L += min(r, 4 * luminance(g_frame.groundColor.rgb) + 8 / max(g_frame.exposure, 1e-6)) * 2; } // every second time, twice as much
+        // Light from the sky and from everything around. One ray for a cell is noise that stays visible as blotches for a second after every turn; neighbours see almost the same, so all of them put their rays into one value for a wide piece of the air
+        const bool roof = traceRoof(p); const float4 air = cacheAir(p, roof, rng); L += air.rgb;
+        if ((pcg(id.x + pcg(id.y + pcg(id.z + g_frame.frameIndex))) & 3) == 0) { const float z = rng.white() * 2 - 1, a = rng.white() * 2 * PI; const float3 d = float3(sqrt(1 - z * z) * float2(cos(a), sin(a)), z); const Hit h = traceClosest(p, d, FLT_BIG, rng.white(), RAYMASK_SCATTER); float3 r;
+            if (!h.valid) r = skyRadiance(d, 3); else { float3 n, a, glow, through; uint flags, cell; hitPlace(h.instance, h.geometry, h.prim, d, n, flags, through); const float4 c = cacheLookup(p + d * h.t, n, rng, cell); if (!cacheColor(cell, a, glow) || c.w <= 0) { a = 0.3; glow = 0; } r = a * c.rgb + glow; } r = min(r, 4 * luminance(g_frame.groundColor.rgb) + 8 / max(g_frame.exposure, 1e-6)); cacheInsertAir(p, roof, r); if (air.w <= 0) L += r * 2; }
 #endif
     }
-    const float4 now = float4(min(finite3(m.rgb * L + glow) * g_frame.exposure, 60000), m.w), old = float4(past.rgb * (g_frame.exposure / max(g_frame.prevExposure, 1e-9)), past.w); o[id] = known ? lerp(old, float4(min(now.rgb, max(old.rgb * 8, 0.05)), now.w), fresh ? 0.3 : 0.09) : now;
+    const float4 now = float4(min(finite3(m.rgb * L + glow) * g_frame.exposure, 60000), m.w), old = past; o[id] = known ? lerp(old, float4(min(now.rgb, max(old.rgb * 8, 0.05)), now.w), fresh ? 0.3 : 0.09) : now;
 }
 [numthreads(8, 8, 1)] void integrate(uint2 id : SV_DispatchThreadID) { // front to back: light that arrives, and how much of the background is left
     if (any(id >= uint2(g.w, g.h))) return; Texture3D<float4> s = ResourceDescriptorHeap[g.scatter]; RWTexture3D<float4> o = ResourceDescriptorHeap[g.result]; float3 L = 0; float T = 1;
