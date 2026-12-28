@@ -1,0 +1,17 @@
+// Core Engine - everything a game needs. This is the only header game code has to include.
+#pragma once
+#include "base/base.h"
+#include "base/math.h"
+#include "base/json.h"
+#include "base/file.h"
+#include "base/jobs.h"
+#include "scene/world.h"
+#include "scene/components.h"
+#include "scene/terrain.h"
+#include "assets/builder.h"
+#include "platform/platform.h"
+#include "physics/physics.h"
+#include "nav/nav.h"
+#include "audio/audio.h"
+#include "ui/ui.h"
+#include "app/game.h"

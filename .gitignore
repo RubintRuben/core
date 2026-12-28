@@ -1,0 +1,10 @@
+/build/
+/bin/
+/third_party/
+.core/
+*.pdb
+*.ilk
+editor.json
+editor.ini
+/dist/
+__pycache__/

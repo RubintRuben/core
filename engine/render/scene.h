@@ -1,0 +1,49 @@
+// Core Engine - GPU scene: mirrors a World into bindless tables and keeps the ray tracing acceleration structures up to date.
+#pragma once
+#include "assets/assets.h"
+#include "render/animation.h"
+#include "scene/components.h"
+#include "render/landscape.h"
+
+namespace core {
+struct SceneCamera { float3 position; f32 pixelAngle = 0.001f; f32 time = 0; float3 forward{0, 0, -1}; f32 halfAngle = 4; /* of a cone around the picture */ bool sees(float3 c, f32 r) const { const float3 v = c - position; const f32 d = length(v); return d < r * 1.5f + .5f || std::acos(clamp(dot(v, forward) / d, -1.f, 1.f)) - std::asin(min(r / d, 1.f)) < halfAngle; } }; // pixelAngle: radians covered by one output pixel, drives LOD selection
+struct SceneStats { u32 instances = 0, lights = 0, blasBuilt = 0, blasQueued = 0, skinned = 0; u64 triangles = 0, blasBytes = 0; };
+
+class CORE_API RenderScene : NoCopy {
+public:
+    RenderScene(); ~RenderScene();
+    void setWorld(World* w);                    // full resync
+    void update(const SceneCamera& cam, f32 dt, bool animate);    // CPU side: mirrors world changes, picks LODs, samples animations
+    void upload(rhi::Cmd& c);                   // tables, BLAS builds and compaction
+    void buildDynamic(rhi::Cmd& c);             // needs bound frame constants: skinning, refits, TLAS
+    void fill(gpu::FrameConstants& f) const;
+
+    bool selected() const { return !m_selected.empty(); } void select(span<const Entity> e);          // outline flags
+    AABB bounds(Entity e);                      // world space, with children; invalid when nothing is rendered
+    bool nodeMatrix(Entity e, string_view node, mat4& world); // animated node or bone, for attachments
+    bool changed() const { return m_changed; }  // anything visible changed in the last update (resets the reference path tracer)
+    bool accelReady() const;                    // every requested BLAS is built
+    bool pose(Entity e, const ModelData*& m, Pose& out) const; // as last drawn
+    void setRays(bool on); // off: no acceleration structures, for the mode without rays
+    span<const gpu::Light> lights() const { return m_lights; } bool glass() const { return m_glass; } void setGlow(bool on) { if (on != m_glow) m_glow = on, m_lightsDirty = true; } /* glowing meshes are lamps too, but only rays can sample them */ bool panes() const { return m_panes; }
+    void trim();                                // forgets moving copies nobody uses; before assets::release
+    const SceneStats& stats() const { return m_stats; }
+    World* world() const { return m_world; }
+private:
+    struct Skin { rhi::Buffer buffer; AccelBlock blas; u32 mesh = 0, geometry = 0, geometryCount = 0, vertexCount = 0; u32 boneOffset = 0; u32 updates = 0; bool deform = false; /* moved by a project shader instead of bones */ bool dirty = true, built = false, fresh = true, stale = true, rebuild = false, settle = false, asleep = false, copied = true; u8 period = 1; /* frames between two refits for the rays */ /* settle: one extra pass after motion stops so that the motion vectors return to zero */ u64 scratch = 0, scratchUpdate = 0; };
+    struct Inst { Entity entity; ModelAsset* model = nullptr; u32 part = 0, mesh = 0, next = ~0u, table = ~0u, tableCount = 0; u8 lod = 0xFF; bool moved = false; float3 center, offset; f32 radius = 0; bool hidden = false; u8 sharing = 0xFF; /* level and phase of the moving copy it shows */ u16 mover = 0xFFFF; u32 copyOf = ~0u; /* mover * 16 + level * 4 + phase */ std::unique_ptr<Skin> skin; };
+    static constexpr u32 kCopyLods = 4; struct Copy { Skin* skin = nullptr; u32 users = 0; u64 wanted = 0; bool asked = false; }; struct Mover { ModelAsset* model = nullptr; vector<MaterialAsset*> over; u32 part = 0; Copy copy[kCopyLods][Landscape::kPhases]; }; vector<u32> m_copiesAsked; vector<Mover> m_movers; hash_map<string, u32> m_moverOf; u32 moverFor(ModelAsset* a, const vector<MaterialAsset*>& over, u32 part); // moving copies that all plants of a kind near the camera share
+    struct PlantPart { ModelAsset* model = nullptr; u32 mesh = 0, table = ~0u, tableCount = 0, phase[Landscape::kPhases] = {~0u, ~0u, ~0u}; bool force = false; mat4 transform; };
+    struct Pending { ModelAsset* model; u32 version, mesh, lod; };
+    struct Compacting { ModelAsset* model; u32 version, mesh, lod, slot; };
+    void addEntity(Entity e); u32 addModel(Entity e, ModelAsset* a, const vector<MaterialAsset*>& over, i32 part, u32 rayMask, bool hidden = false, float3 offset = {}, u32 lod = 0); void makeCopies(); Copy& copyOf(u32 id) { return m_movers[id >> 4].copy[id >> 2 & 3][id & 3]; } void addPlants(Entity e, Foliage& f); void updateLandscape(); void replaceChunk(ModelAsset* a); void writeSlot(u32 i); u32 total() const { return m_landscape.used() ? m_extBase + m_landscape.used() : u32(m_inst.size()); } void removeEntity(Entity e); void removeInstance(u32 i); void setTransform(u32 i, bool teleport); void rebuildLights(); void collectMeshLights(); void selectLod(u32 i, bool force); void requestBlas(ModelAsset* m, u32 mesh, u32 lod); void publishBlas(ModelAsset* m, u32 mesh, u32 rayLod);
+    void createSkin(Inst& in, bool deform, u32 lod); void skinLod(Inst& in, u32 lod); u32 materialOf(const Inst& in, const ModelGeometry& g) const; void buildBlas(rhi::Cmd& c); void compact(rhi::Cmd& c); const mat4& partMatrix(const Inst& in, mat4& tmp);
+    rhi::Buffer& scratch(rhi::Cmd& c, u64 size, u64& offset);
+
+    World* m_world = nullptr; bool m_rays = true, m_glass = false, m_panes = false, m_resync = false, m_changed = true, m_tlasDirty = true, m_lightsDirty = true; SceneCamera m_cam; SceneStats m_stats; u32 m_lodCursor = 0; f32 m_deformTime = -1;
+    vector<Inst> m_inst; vector<u32> m_head; vector<ModelAsset*> m_entityModel; GpuTable<gpu::Instance> m_gpu{"instances"}; GpuTable<u32> m_tables{"material overrides"}; vector<u32> m_movedLast, m_movedNow; vector<Entity> m_selected;
+    vector<gpu::Light> m_lights; rhi::Buffer m_lightBuf, m_aliasBuf; f32 m_lightPower = 0; bool m_lightsUpload = false; vector<gpu::Light> m_meshLights; u32 m_emissiveVersion = 0, m_flagsVersion = 0; bool m_meshLightsDirty = true, m_glow = true;
+    vector<Pending> m_queue; vector<Compacting> m_compact[rhi::kFrames]; rhi::Buffer m_info, m_infoRead[rhi::kFrames];
+    rhi::Buffer m_scratch; u64 m_scratchUsed = 0; rhi::Buffer m_tlas, m_tlasDesc; hash_map<u32, Pose> m_poses; vector<float4> m_bones; rhi::Buffer m_boneBuf; vector<u32> m_skinned; Landscape m_landscape; hash_map<u32, vector<vector<PlantPart>>> m_plants; u32 m_extBase = 0; vector<u32> m_slotsDirty;
+};
+} // namespace core

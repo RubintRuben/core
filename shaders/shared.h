@@ -1,0 +1,168 @@
+// Structures shared between C++ and HLSL. Keep float4 members on 16 byte offsets.
+// Units: metres, radiance in kilo-nits (kcd/m^2), illuminance in kilo-lux.
+#ifndef CORE_SHARED_H
+#define CORE_SHARED_H
+#ifdef __cplusplus
+#include "base/math.h"
+namespace core::gpu {
+using uint = u32; struct uint2 { u32 x, y; }; struct uint4 { u32 x, y, z, w; }; using float4x4 = mat4;
+#define ROW_MAJOR
+#else
+#define ROW_MAJOR row_major
+#endif
+
+#define INST_VISIBLE 1u        // rasterised (camera visible)
+#define INST_SKINNED 2u        // animated vertices: meshlet bounds are not valid
+#define INST_SELECTED 4u
+#define INST_FORCE_ALPHA 8u    // material override needs alpha testing although the mesh is opaque
+#define INST_MOVED 16u
+#define INST_PANE 64u            // flat glass or water
+#define INST_LIGHT 32u           // its emissive geometry is in the light list and sampled directly
+
+#define MAT_ALPHA_MASK 1u
+#define MAT_ALPHA_BLEND 2u     // stochastic transparency, resolved by the temporal upscaler
+#define MAT_DOUBLE_SIDED 4u
+#define MAT_TRANSMISSIVE 8u
+#define MAT_NONOPAQUE (MAT_ALPHA_MASK | MAT_ALPHA_BLEND | MAT_TRANSMISSIVE)
+#define MAT_UNLIT 16u
+#define MAT_CUSTOM_ALPHA 32u    // the project shader decides about the opacity
+#define MAT_CLEAR 128u         // transmits nearly everything
+#define MAT_CUSTOM_VERTEX 64u   // the project shader moves vertices
+#define customId(flags) (((flags) >> 16) & 0x7FFFu) // project shader of a material, 0 = none
+
+#define LIGHT_SPHERE 0u
+#define LIGHT_SPOT 1u
+#define LIGHT_RECT 2u
+#define LIGHT_MESH 3u          // emissive geometry: extra = instance, dx = geometry index inside the mesh
+
+#define RAYMASK_ALL 7u
+#define RAYMASK_SELECTED 8u    // outline of the editor
+#define RAYMASK_SHADOW 2u
+#define RAYMASK_SCATTER 4u     // for blurred light, which goes straight through clear water and panes
+#define RAYMASK_VISIBLE 1u
+
+#define NO_INDEX 0xFFFFFFFFu
+#define MESHLET_CHUNK 64
+#define MAX_VISIBLE_MESHLETS (1u << 20)
+#define MASKED_BASE (3u << 18)          // masked bucket occupies the last quarter of the visible list
+#define GLASS_BASE ((1u << 20) - (1u << 16)) // water and glass, when they are drawn on their own
+#define MAX_CHUNKS (1u << 18)
+
+struct Instance {              // 128 bytes
+    float4 world[3];
+    float4 prevWorld[3];
+    uint mesh, materialTable, flags, entity;
+    float maxScale; uint rayMask; uint pad0, pad1;
+};
+struct Mesh {                  // one per LOD (or per skinned instance), 64 bytes
+    float4 sphere;             // object space bounds
+    uint buffer, meshletOffset, meshletCount, geometryOffset;
+    uint meshletVertexOffset, meshletTriangleOffset; uint blasLo, blasHi;
+    uint geometryCount, rayGeometryOffset, shadowMesh, pad2; // shadowMesh: a coarser level for shadow maps, NO_INDEX = this one; rays may see a coarser level of plants
+};
+struct Geometry {              // one per submesh, 48 bytes
+    uint vertexBuffer, positionOffset, attribOffset, prevPositionOffset; // prevPositionOffset: NO_INDEX when static
+    uint indexBuffer, indexOffset, submesh, material;
+    uint triangleCount, loose, pad2, pad3; // loose: leaves and blades, hundreds of small sheets that point everywhere
+};
+struct Meshlet {               // 32 bytes
+    float4 sphere;
+    uint cone;                 // snorm8 axis.xyz, cutoff
+    uint vertexOffset, triangleOffset;
+    uint counts;               // vertices | triangles << 8 | geometry << 16
+};
+struct VertexAttrib {          // 16 bytes
+    uint normal;               // octahedral snorm16x2
+    uint tangent;              // octahedral snorm16x2, sign in the lowest bit
+    float u, v;
+};
+struct Material {              // 112 bytes
+    float4 baseColor;
+    float emissiveR, emissiveG, emissiveB, alphaCutoff;
+    float metallic, roughness, normalScale, transmission;
+    float ior, clearcoat, clearcoatRoughness, lodOffset; // lodOffset = 0.5 * log2(w * h) of the main texture
+    uint texBase, texNormal, texOrm, texEmissive;
+    float uvScaleX, uvScaleY, uvOffsetX, uvOffsetY;
+    uint flags; float attenuationR, attenuationG, attenuationB; // Beer-Lambert absorption per metre
+};
+struct Light {                 // 64 bytes
+    float px, py, pz; uint type;
+    float cr, cg, cb; float radius;      // colour = intensity in kcd (rect: radiance * area)
+    float dx, dy, dz; float range;       // spot and rect direction
+    float cosInner, cosOuter; float power; uint extra; // rect: half width/height packed in extra as half2
+};
+#define EMIT_RESET 1u
+#define EMIT_COLLIDE 2u
+#define EMIT_DIE_ON_HIT 4u
+#define EMIT_LIT 8u
+#define EMIT_FOLLOW 16u
+#define EMIT_PREWARM 32u
+struct Emitter {               // 272 bytes, see the ParticleEmitter component
+    float4 rotation, position, prevPosition; // w: scale, time step
+    float4 shapeSize;          // w = spread in radians
+    float4 color0, color1, color2; // start, middle, end
+    float4 wind;               // w = gravity in m/s^2
+    float4 lifeSpeed, sizes;   // min and max of both; size min, max, factor at the end, stretch
+    float4 spin, forces;       // rotation and spin ranges; drag, turbulence, its scale, softness
+    float4 surface, fade;      // bounce, friction, emission, additive; fade in, fade out, frame rate
+    uint first, capacity, spawnStart, spawnCount;
+    uint texture, columns, rows, flags;
+    uint shape, seed; float midpoint; uint pad;
+};
+#ifdef __cplusplus
+struct Particle { float x, y, z, age, vx, vy, vz, life, r, g, b, sun; uint seed; float rotation, size; uint pad; };
+#else
+struct Particle { float3 position; float age; float3 velocity; float life; float3 ambient; float sun; uint seed; float rotation, size; uint pad; };
+#endif
+#define DECAL_WORDS 8
+#define DECAL_MAX (DECAL_WORDS * 32)
+struct Decal { float4 toLocal[3]; float4 bounds, color, surface, fade; uint texBase, texNormal, texOrm, pad; }; // surface: roughness, metallic (negative = keep), emission, colour on; fade: cosine limit, 1 / edge
+struct ShadowView { ROW_MAJOR float4x4 clip; float4 rect, info, origin; }; // rect: scale and place in the atlas; info: metres per texel, metres of depth, smallest radius in texels, 1 / width. Lamps: texel per depth, 0, near plane, used; origin: position and range
+struct FogBox { float4 toLocal[3]; float4 color, shape, wind; }; // color.w = density; shape: ball, softness, noise, noise scale; wind.w = emission
+struct FrameConstants {
+    ROW_MAJOR float4x4 view;
+    ROW_MAJOR float4x4 worldToClip;        // jittered
+    ROW_MAJOR float4x4 worldToClipNoJitter;
+    ROW_MAJOR float4x4 prevWorldToClipNoJitter;
+    ROW_MAJOR float4x4 prevWorldToClip;    // jittered, matches last frame's HZB
+    ROW_MAJOR float4x4 prevView;
+    float4 cameraPos;                      // w = near plane
+    float4 prevCameraPos;                  // w = time in seconds
+    float4 rayCorner, rayDx, rayDy;        // primary ray for uv: corner + uv.x * dx + uv.y * dy (view depth 1), unjittered
+    float4 frustum[4];                     // world space planes, inward normals (left, right, bottom, top)
+    float renderW, renderH, invRenderW, invRenderH;
+    float displayW, displayH, jitterX, jitterY;
+    float4 sunDirection;                   // towards the sun, w = cos of the angular radius
+    float4 sunColor;                       // illuminance at ground level, w = angular radius
+    uint frameIndex, instanceCount, lightCount, flags;
+    float exposure, mipBias, pixelSpread, skyIntensity;  // pixelSpread = radians per pixel
+    uint instances, meshes, geometries, materials;
+    uint materialTable, lights, tlas, lightCdf;
+    uint skyView, transmittance, envMap, hzb;
+    uint hzbW, hzbH, hzbMips, historyValid;
+    float envIntensity, envRotation, fogDensity, fogHeightFalloff;
+    float4 fogColor;                       // w = fog start distance
+    uint cacheKeys, cacheAccum, cacheRadiance, cacheSize;
+    float cacheCell, deltaTime; uint meshLightCount; float prevExposure;
+    float4 groundColor;                    // seen below the horizon
+    float2 prevJitter; uint materialParams; uint decalCount;
+    uint decals, decalTiles, fogVolume, fogBoxes; // fogVolume: integrated light and transmittance along the view rays, NO_INDEX = plain fog
+    float fogRange, fogAnisotropy; uint fogBoxCount, cacheColors;
+    uint shadowViews, shadowMap, skySh, cloudMap; // NO_INDEX where not in use
+    float4 weather;                        // rain, wetness, clouds, share of the sun that gets through them
+    float4 wind;                           // direction (x, z), strength, how far it has blown, in metres
+    uint4 lampShadows;                     // lights with a shadow map
+};
+#define FRAME_FLAG_REFERENCE 1u
+#define FRAME_FLAG_SKY_ENVMAP 2u
+#define FRAME_FLAG_NO_CACHE 4u
+#define FRAME_FLAG_WHITE_NOISE 16u        // independent samples in time, required by DLSS Ray Reconstruction
+#define FRAME_FLAG_FAST 32u               // no rays: shadow maps and what the picture knows
+#define FRAME_FLAG_PANES 64u              // with rays: flat glass and water are drawn over the finished picture
+#define FRAME_FLAG_WHITE 8u                // lighting only view: white materials
+
+#ifdef __cplusplus
+static_assert(sizeof(Instance) == 128 && sizeof(Mesh) == 64 && sizeof(Geometry) == 48 && sizeof(Meshlet) == 32 && sizeof(Material) == 112 && sizeof(Light) == 64 && sizeof(Emitter) == 272 && sizeof(Particle) == 64);
+} // namespace core::gpu
+#endif
+#endif

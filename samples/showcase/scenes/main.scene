@@ -1,0 +1,686 @@
+{
+ "core": 1,
+ "settings": {},
+ "entities": [
+  {
+   "id": 1,
+   "name": "Environment",
+   "components": {
+    "Environment": {
+     "sunAzimuth": 205,
+     "sunElevation": 27,
+     "haze": 1.6,
+     "groundAlbedo": [
+      0.2,
+      0.18,
+      0.14
+     ]
+    },
+    "PostProcess": {
+     "bloom": 0.06,
+     "exposureCompensation": 0.25
+    }
+   }
+  },
+  {
+   "id": 3,
+   "name": "Player",
+   "position": [
+    -11.6,
+    0,
+    0.4
+   ],
+   "rotation": [
+    0,
+    -90,
+    0
+   ],
+   "components": {
+    "CharacterController": {
+     "height": 1.8,
+     "radius": 0.3
+    },
+    "FirstPerson": {}
+   },
+   "children": [
+    {
+     "id": 2,
+     "name": "Camera",
+     "position": [
+      0,
+      1.65,
+      0
+     ],
+     "components": {
+      "Camera": {
+       "fov": 68
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Hall",
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/hall.glb",
+     "materials": [
+      "assets/materials/stone.mat",
+      "assets/materials/plaster.mat",
+      "assets/materials/brick.mat",
+      "assets/materials/wood.mat",
+      "assets/materials/marble.mat"
+     ]
+    },
+    "Collider": {
+     "shape": 5
+    }
+   }
+  },
+  {
+   "id": 5,
+   "name": "Crate",
+   "position": [
+    3.4,
+    0.402,
+    1.5
+   ],
+   "rotation": [
+    0,
+    -5,
+    0
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/crate.glb",
+     "materials": [
+      "assets/materials/crate.mat"
+     ]
+    },
+    "RigidBody": {
+     "mass": 22
+    },
+    "Collider": {
+     "shape": 1,
+     "size": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    "Crate": {}
+   }
+  },
+  {
+   "id": 6,
+   "name": "Crate",
+   "position": [
+    4.3,
+    0.402,
+    1.55
+   ],
+   "rotation": [
+    0,
+    2,
+    0
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/crate.glb",
+     "materials": [
+      "assets/materials/crate.mat"
+     ]
+    },
+    "RigidBody": {
+     "mass": 22
+    },
+    "Collider": {
+     "shape": 1,
+     "size": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    "Crate": {}
+   }
+  },
+  {
+   "id": 7,
+   "name": "Crate",
+   "position": [
+    5.2,
+    0.402,
+    1.45
+   ],
+   "rotation": [
+    0,
+    -2,
+    0
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/crate.glb",
+     "materials": [
+      "assets/materials/crate.mat"
+     ]
+    },
+    "RigidBody": {
+     "mass": 22
+    },
+    "Collider": {
+     "shape": 1,
+     "size": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    "Crate": {}
+   }
+  },
+  {
+   "id": 8,
+   "name": "Crate",
+   "position": [
+    3.85,
+    1.206,
+    1.5
+   ],
+   "rotation": [
+    0,
+    5,
+    0
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/crate.glb",
+     "materials": [
+      "assets/materials/crate.mat"
+     ]
+    },
+    "RigidBody": {
+     "mass": 22
+    },
+    "Collider": {
+     "shape": 1,
+     "size": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    "Crate": {}
+   }
+  },
+  {
+   "id": 9,
+   "name": "Crate",
+   "position": [
+    4.75,
+    1.206,
+    1.5
+   ],
+   "rotation": [
+    0,
+    1,
+    0
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/crate.glb",
+     "materials": [
+      "assets/materials/crate.mat"
+     ]
+    },
+    "RigidBody": {
+     "mass": 22
+    },
+    "Collider": {
+     "shape": 1,
+     "size": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    "Crate": {}
+   }
+  },
+  {
+   "id": 10,
+   "name": "Crate",
+   "position": [
+    4.3,
+    2.01,
+    1.5
+   ],
+   "rotation": [
+    0,
+    24,
+    0
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/crate.glb",
+     "materials": [
+      "assets/materials/crate.mat"
+     ]
+    },
+    "RigidBody": {
+     "mass": 22
+    },
+    "Collider": {
+     "shape": 1,
+     "size": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    "Crate": {}
+   }
+  },
+  {
+   "id": 11,
+   "name": "Crate",
+   "position": [
+    -6.4,
+    0.402,
+    3.2
+   ],
+   "rotation": [
+    0,
+    33,
+    0
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/crate.glb",
+     "materials": [
+      "assets/materials/crate.mat"
+     ]
+    },
+    "RigidBody": {
+     "mass": 22
+    },
+    "Collider": {
+     "shape": 1,
+     "size": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    "Crate": {}
+   }
+  },
+  {
+   "id": 12,
+   "name": "Statue pedestal",
+   "position": [
+    0,
+    0,
+    -3.2
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/pedestal.glb",
+     "materials": [
+      "assets/materials/marble.mat"
+     ]
+    },
+    "Collider": {}
+   }
+  },
+  {
+   "id": 13,
+   "name": "Statue",
+   "position": [
+    0,
+    1.475,
+    -3.2
+   ],
+   "scale": [
+    0.95,
+    0.95,
+    0.95
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/statue.glb",
+     "materials": [
+      "assets/materials/gold.mat"
+     ]
+    },
+    "Collider": {}
+   }
+  },
+  {
+   "id": 14,
+   "name": "Vase pedestal",
+   "position": [
+    -5.2,
+    0,
+    -3.4
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/pedestal.glb",
+     "materials": [
+      "assets/materials/marble.mat"
+     ]
+    },
+    "Collider": {}
+   }
+  },
+  {
+   "id": 15,
+   "name": "Vase",
+   "position": [
+    -5.2,
+    1.06,
+    -3.4
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/vase.glb",
+     "materials": [
+      "assets/materials/glass.mat"
+     ]
+    },
+    "Collider": {}
+   }
+  },
+  {
+   "id": 16,
+   "name": "Chrome sphere pedestal",
+   "position": [
+    5.2,
+    0,
+    -3.4
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/pedestal.glb",
+     "materials": [
+      "assets/materials/marble.mat"
+     ]
+    },
+    "Collider": {}
+   }
+  },
+  {
+   "id": 17,
+   "name": "Chrome sphere",
+   "position": [
+    5.2,
+    1.4,
+    -3.4
+   ],
+   "scale": [
+    0.68,
+    0.68,
+    0.68
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "core:sphere",
+     "materials": [
+      "assets/materials/chrome.mat"
+     ]
+    },
+    "Collider": {}
+   }
+  },
+  {
+   "id": 18,
+   "name": "Bench",
+   "position": [
+    -9.6,
+    0,
+    -4.1
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/bench.glb",
+     "materials": [
+      "assets/materials/wood.mat"
+     ]
+    },
+    "Collider": {
+     "shape": 5
+    }
+   }
+  },
+  {
+   "id": 19,
+   "name": "Bench",
+   "position": [
+    9.8,
+    0,
+    -4.1
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "assets/models/bench.glb",
+     "materials": [
+      "assets/materials/wood.mat"
+     ]
+    },
+    "Collider": {
+     "shape": 5
+    }
+   }
+  },
+  {
+   "id": 22,
+   "name": "Lantern 1",
+   "position": [
+    -10.5,
+    5.6,
+    -1.2
+   ],
+   "components": {
+    "Swing": {
+     "amplitude": 1.6
+    }
+   },
+   "children": [
+    {
+     "id": 21,
+     "name": "Lantern",
+     "position": [
+      0,
+      -1.3,
+      0
+     ],
+     "components": {
+      "MeshRenderer": {
+       "model": "assets/models/lantern.glb",
+       "materials": [
+        "assets/materials/iron.mat",
+        "assets/materials/lamp.mat"
+       ]
+      }
+     },
+     "children": [
+      {
+       "id": 20,
+       "name": "Light",
+       "components": {
+        "Light": {
+         "color": [
+          1,
+          0.62,
+          0.32
+         ],
+         "intensity": 1400,
+         "radius": 0.08,
+         "range": 14
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 25,
+   "name": "Lantern 2",
+   "position": [
+    -4.5,
+    5.6,
+    -1.2
+   ],
+   "components": {
+    "Swing": {
+     "amplitude": 1.6
+    }
+   },
+   "children": [
+    {
+     "id": 24,
+     "name": "Lantern",
+     "position": [
+      0,
+      -1.3,
+      0
+     ],
+     "components": {
+      "MeshRenderer": {
+       "model": "assets/models/lantern.glb",
+       "materials": [
+        "assets/materials/iron.mat",
+        "assets/materials/lamp.mat"
+       ]
+      }
+     },
+     "children": [
+      {
+       "id": 23,
+       "name": "Light",
+       "components": {
+        "Light": {
+         "color": [
+          1,
+          0.62,
+          0.32
+         ],
+         "intensity": 1400,
+         "radius": 0.08,
+         "range": 14
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 28,
+   "name": "Lantern 3",
+   "position": [
+    1.5,
+    5.6,
+    -1.2
+   ],
+   "components": {
+    "Swing": {
+     "amplitude": 1.6
+    }
+   },
+   "children": [
+    {
+     "id": 27,
+     "name": "Lantern",
+     "position": [
+      0,
+      -1.3,
+      0
+     ],
+     "components": {
+      "MeshRenderer": {
+       "model": "assets/models/lantern.glb",
+       "materials": [
+        "assets/materials/iron.mat",
+        "assets/materials/lamp.mat"
+       ]
+      }
+     },
+     "children": [
+      {
+       "id": 26,
+       "name": "Light",
+       "components": {
+        "Light": {
+         "color": [
+          1,
+          0.62,
+          0.32
+         ],
+         "intensity": 1400,
+         "radius": 0.08,
+         "range": 14
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 31,
+   "name": "Lantern 4",
+   "position": [
+    7.5,
+    5.6,
+    -1.2
+   ],
+   "components": {
+    "Swing": {
+     "amplitude": 1.6
+    }
+   },
+   "children": [
+    {
+     "id": 30,
+     "name": "Lantern",
+     "position": [
+      0,
+      -1.3,
+      0
+     ],
+     "components": {
+      "MeshRenderer": {
+       "model": "assets/models/lantern.glb",
+       "materials": [
+        "assets/materials/iron.mat",
+        "assets/materials/lamp.mat"
+       ]
+      }
+     },
+     "children": [
+      {
+       "id": 29,
+       "name": "Light",
+       "components": {
+        "Light": {
+         "color": [
+          1,
+          0.62,
+          0.32
+         ],
+         "intensity": 1400,
+         "radius": 0.08,
+         "range": 14
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

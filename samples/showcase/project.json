@@ -1,0 +1,16 @@
+{
+ "name": "Core Showcase",
+ "engine": "0.1.0",
+ "startScene": "scenes/main.scene",
+ "window": {
+  "width": 1600,
+  "height": 900,
+  "fullscreen": false,
+  "vsync": true
+ },
+ "render": {},
+ "include": [
+  "assets/sounds",
+  "assets/materials"
+ ]
+}

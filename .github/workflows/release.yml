@@ -1,0 +1,42 @@
+# Builds a release whenever a version number arrives that has none yet (kEngineVersionString in engine/base/base.h)
+name: release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        shell: bash
+        run: |
+          v=$(sed -n 's/.*kEngineVersionString = "\([0-9.]*\)".*/\1/p' engine/base/base.h)
+          echo "number=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "new=no" >> "$GITHUB_OUTPUT"; else echo "new=yes" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.version.outputs.new == 'yes'
+        uses: actions/cache@v4
+        with:
+          path: third_party
+          key: third-party-${{ hashFiles('tools/setup.ps1', 'tools/third_party.lock') }}
+      - if: steps.version.outputs.new == 'yes'
+        shell: cmd
+        run: .\core.cmd setup
+      - if: steps.version.outputs.new == 'yes'
+        shell: cmd
+        run: .\core.cmd build
+      - if: steps.version.outputs.new == 'yes'
+        run: python tools/release.py dist
+      - if: steps.version.outputs.new == 'yes'
+        shell: bash
+        run: |
+          v=${{ steps.version.outputs.number }}
+          awk -v v="## $v" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          gh release create "v$v" dist/CoreSetup.exe dist/update.zip dist/files.json --target "$GITHUB_SHA" --title "Core Engine $v" --notes-file notes.md

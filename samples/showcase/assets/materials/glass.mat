@@ -1,0 +1,11 @@
+{
+ "baseColor": [
+  0.75,
+  0.93,
+  0.88,
+  1
+ ],
+ "roughness": 0.02,
+ "transmission": 1,
+ "ior": 1.5
+}

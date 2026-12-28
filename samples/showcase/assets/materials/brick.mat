@@ -1,0 +1,6 @@
+{
+ "baseTexture": "assets/textures/brick.png",
+ "ormTexture": "assets/textures/brick_orm.png",
+ "normalTexture": "assets/textures/brick_n.png",
+ "roughness": 1
+}

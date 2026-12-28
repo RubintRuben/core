@@ -1,0 +1,6 @@
+{
+ "baseTexture": "assets/textures/stone.png",
+ "ormTexture": "assets/textures/stone_orm.png",
+ "normalTexture": "assets/textures/stone_n.png",
+ "roughness": 1
+}

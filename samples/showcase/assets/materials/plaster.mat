@@ -1,0 +1,6 @@
+{
+ "baseTexture": "assets/textures/plaster.png",
+ "ormTexture": "assets/textures/plaster_orm.png",
+ "normalTexture": "assets/textures/plaster_n.png",
+ "roughness": 1
+}

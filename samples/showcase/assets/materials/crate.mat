@@ -1,0 +1,12 @@
+{
+ "baseTexture": "assets/textures/wood.png",
+ "ormTexture": "assets/textures/wood_orm.png",
+ "normalTexture": "assets/textures/wood_n.png",
+ "roughness": 1,
+ "baseColor": [
+  1.35,
+  1.2,
+  1,
+  1
+ ]
+}

@@ -1,0 +1,31 @@
+// What a real camera adds: depth of field from aperture and focus distance, and motion blur from the shutter. Both work on the upscaled picture.
+#include "include/common.hlsl"
+struct Push { uint a, b, c, d; float4 p0, p1; uint2 size; uint2 q; };
+ConstantBuffer<Push> g : register(b0);
+#define TILE 16
+[numthreads(1, 1, 1)] void focus() { // a = view depth, b = buffer; p0: fixed distance or 0, blend, reset
+    RWByteAddressBuffer o = ResourceDescriptorHeap[g.b]; if (g.p0.x > 0) { o.Store(0, asuint(g.p0.x)); return; } Texture2D<float> d = ResourceDescriptorHeap[g.a]; const float2 s = float2(g_frame.renderW, g_frame.renderH); float n = 0, sum = 0; // the middle of the picture, near things count more
+    for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) { const float v = d[uint2(s * (0.5 + float2(x, y) * 0.008))]; const float z = v > 0 ? v : 1000, w = 1 / z; sum += w * w; n += w; } const float want = n / sum, old = asfloat(o.Load(0)); o.Store(0, asuint(g.p0.z > 0 || !(old > 0) ? want : exp(lerp(log(old), log(want), g.p0.y))));
+}
+float cocAt(float z, float s) { return clamp(g.p0.x * (z - s) / max(z * s, 1e-6), -g.p0.y, g.p0.y); } // p0.x = aperture * focal length in half pixels, p0.y = largest radius
+[numthreads(8, 8, 1)] void dofPrepare(uint2 px : SV_DispatchThreadID) { // half size: colour, signed radius of the blur spot (negative = in front of the focus)
+    if (any(px >= g.size)) return; Texture2D<float4> t = ResourceDescriptorHeap[g.a]; Texture2D<float> d = ResourceDescriptorHeap[g.c]; RWTexture2D<float4> o = ResourceDescriptorHeap[g.b]; ByteAddressBuffer f = ResourceDescriptorHeap[g.d]; const float s = asfloat(f.Load(0)); const float2 uv = (px + 0.5) / g.size; const float v = d[uint2(uv * float2(g_frame.renderW, g_frame.renderH))]; o[px] = float4(t.SampleLevel(s_clamp, uv, 0).rgb, cocAt(v > 0 ? v : 1e5, s));
+}
+[numthreads(8, 8, 1)] void dofTiles(uint2 px : SV_DispatchThreadID) { if (any(px >= g.size)) return; Texture2D<float4> t = ResourceDescriptorHeap[g.a]; RWTexture2D<float2> o = ResourceDescriptorHeap[g.b]; float m = 0; for (uint i = 0; i < 64; i++) m = max(m, abs(t[min(px * TILE + uint2(i & 7, i >> 3) * 2, g.q - 1)].w)); o[px] = m; }
+[numthreads(8, 8, 1)] void dofGather(uint2 px : SV_DispatchThreadID) { // spiral over the spot; what is sharp or behind does not bleed into what is in front
+    if (any(px >= g.size)) return; Texture2D<float4> t = ResourceDescriptorHeap[g.a]; Texture2D<float2> k = ResourceDescriptorHeap[g.c]; RWTexture2D<float4> o = ResourceDescriptorHeap[g.b]; const float4 c = t[px]; float R = 0; const int2 tile = px / TILE, hi = int2((g.size + TILE - 1) / TILE) - 1; for (int i = 0; i < 9; i++) R = max(R, k[clamp(tile + int2(i % 3, i / 3) - 1, 0, hi)].x); if (R < 0.4) { o[px] = float4(c.rgb, 0); return; }
+    const float own = abs(c.w); float3 sum = c.rgb; float n = 1, near = 0, taps = 0; const float grow = max(0.15, R * R / 100); float r = grow, a = 0; for (uint j = 0; j < 90 && r < R; j++) { const float2 q = float2(px) + 0.5 + float2(cos(a), sin(a)) * r; const float4 s = t.SampleLevel(s_clamp, q / g.size, 0); float w = abs(s.w); if (s.w > c.w) w = min(w, own * 2); const float m = smoothstep(r - 0.7, r + 0.7, w); sum += lerp(sum / n, s.rgb, m); n++; if (s.w < 0) near += m; taps++; a += 2.39996323; r += grow / r; }
+    o[px] = float4(sum / n, max(saturate(own - 0.3), saturate(near / max(taps, 1) * 2)));
+}
+[numthreads(8, 8, 1)] void dofBlend(uint2 px : SV_DispatchThreadID) { if (any(px >= g.size)) return; Texture2D<float4> t = ResourceDescriptorHeap[g.a], b = ResourceDescriptorHeap[g.c]; RWTexture2D<float4> o = ResourceDescriptorHeap[g.b]; const float4 s = b.SampleLevel(s_clamp, (px + 0.5) / g.size, 0); o[px] = float4(lerp(t[px].rgb, s.rgb, s.w), 1); }
+
+[numthreads(8, 8, 1)] void blurTiles(uint2 px : SV_DispatchThreadID) { // longest motion of a tile
+    if (any(px >= g.size)) return; Texture2D<float2> m = ResourceDescriptorHeap[g.a]; RWTexture2D<float2> o = ResourceDescriptorHeap[g.b]; float2 best = 0; float l = 0; for (uint i = 0; i < 64; i++) { const float2 v = m[min(px * TILE + uint2(i & 7, i >> 3) * 2, g.q - 1)]; const float n = dot(v, v); if (n > l) { l = n; best = v; } } o[px] = best;
+}
+[numthreads(8, 8, 1)] void blurSpread(uint2 px : SV_DispatchThreadID) { if (any(px >= g.size)) return; Texture2D<float2> m = ResourceDescriptorHeap[g.a]; RWTexture2D<float2> o = ResourceDescriptorHeap[g.b]; float2 best = 0; float l = 0; for (int i = 0; i < 9; i++) { const float2 v = m[clamp(int2(px) + int2(i % 3, i / 3) - 1, 0, int2(g.size) - 1)]; const float n = dot(v, v); if (n > l) { l = n; best = v; } } o[px] = best; }
+[numthreads(8, 8, 1)] void blur(uint2 px : SV_DispatchThreadID) { // a = colour, b = output, c = motion, d = tiles, q.x = view depth; p0: shutter, longest blur in pixels. After McGuire 2012
+    if (any(px >= g.size)) return; Texture2D<float4> t = ResourceDescriptorHeap[g.a]; Texture2D<float2> mT = ResourceDescriptorHeap[g.c], k = ResourceDescriptorHeap[g.d]; Texture2D<float> dT = ResourceDescriptorHeap[g.q.x]; RWTexture2D<float4> o = ResourceDescriptorHeap[g.b]; const float2 rs = float2(g_frame.renderW, g_frame.renderH), up = g.size / rs, uv = (px + 0.5) / g.size; const float2 rnd = float2(pcg(px.x + pcg(px.y)) & 255, pcg(px.y + pcg(px.x + 7)) & 255) / 255 - 0.5; const float4 c = t[px];
+    float2 v = k[clamp(int2((uv * rs + rnd * 6) / TILE), 0, int2((rs + TILE - 1) / TILE) - 1)] * up * g.p0.x; float len = length(v); if (len < 0.7) { o[px] = c; return; } v *= min(len, g.p0.y) / len; len = min(len, g.p0.y); const uint2 at = uint2(uv * rs); const float z0 = dT[at] > 0 ? dT[at] : 1e5, l0 = length(mT[at] * up * g.p0.x); const uint n = clamp(uint(len / 2), 5, 14); float3 sum = c.rgb / max(l0, 1); float w = 1 / max(l0, 1);
+    for (uint i = 0; i < n; i++) { const float f = (i + 0.5 + rnd.x) / n - 0.5, dist = abs(f) * len; const float2 q = saturate(uv + v * f / g.size); const uint2 a = min(uint2(q * rs), uint2(rs) - 1); const float z = dT[a] > 0 ? dT[a] : 1e5, l = length(mT[a] * up * g.p0.x), front = saturate(1 - (z - z0) / (0.02 * z0)), back = saturate(1 - (z0 - z) / (0.02 * z0)); const float s = front * saturate(1 - dist / max(l * 0.5, 0.5)) + back * saturate(1 - dist / max(l0 * 0.5, 0.5)); sum += t.SampleLevel(s_clamp, q, 0).rgb * s; w += s; }
+    o[px] = float4(sum / w, 1);
+}

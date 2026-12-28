@@ -1,0 +1,37 @@
+# Changing the engine
+
+`core.cmd setup` (once, downloads the libraries) · `core.cmd build` · `core.cmd test [name...]` (7 minutes, one graphics process at a time; read `tests/run.py` for examples of every feature). A running editor or game locks the DLL. Shaders are compiled at run time and cached, a C++ build is not needed for them. Needs Visual Studio C++ tools, CMake, Python 3 with numpy and Pillow for the tests, Blender only for .blend.
+
+```
+engine/base      math, files, json, jobs, log          engine/scene    world, components, reflect, terrain, streaming, timeline
+engine/rhi       D3D12: resources, shaders, ray tracing engine/physics nav audio ui platform
+engine/assets    import, cook, textures, materials, custom shaders, video, built in models
+engine/render    renderer (frame), scene (instances, skinning), particles, effects, landscape, sprites, dlss, fsr
+engine/app       app (loop, undo), commands, project, services (saves, options), memory, package
+shaders/         HLSL; shared.h is included by C++ and HLSL        editor/ runtime/ tools/cli/ tests/
+```
+
+Frame without rays (`lighting=Fast`): culling → shadow maps (`Shadows` in render/outdoors.cpp, one atlas: cascades of the sun, the view from above for sky light and rain, faces of lamps) → occlusion → passes/fast.hlsl → the rest as below.
+Frame: culling → mesh shaders → visibility buffer → decals → G-buffer → light tiles → direct light (ReSTIR) → indirect light (hash grid radiance cache) → DLSS Ray Reconstruction or own denoiser → fog → particles → upscaler → depth of field, motion blur → exposure, bloom, tone mapping.
+
+- New component: struct in `scene/components.h`, `CORE_DECLARE_COMPONENT` at its end, `CORE_REGISTER_COMPONENT` in `reflect.cpp`. That gives editor, scene files, `schema`, saved games.
+- New command: one line in the table in `app/commands.cpp`; answer through `r(...)`, a returned value is lost. Its help text also is the list of the known parameters.
+- New `.cpp` files under `engine/` are found by the build.
+- Raise `kModelVersion` (cook.cpp) or `kBuiltinVersion` (assets.cpp) when the format or a built in model changes.
+- Fully bindless, one root signature: b0 = 32 numbers, b1 = FrameConstants. StructuredBuffer strides equal the HLSL struct.
+- Keep the number of `traceClosest`/`traceShadow` calls per shader small, big inlined ray tracing shaders have hung the graphics card.
+- Never put an array into a push constant struct: HLSL starts it at a multiple of 16 bytes and takes 16 for every element. Use uint4.
+- A `//` comment inside a line that goes on swallows the rest.
+- `CoreEditor.exe <project> --headless` + `ctl --pid N` tests the editor. `CorePlayer.exe <project> --shot a.png --frames 120 [--scene S] [--log F]` plays a game without a window, also a finished one.
+- The user interface can be operated from outside too: `ui x=49 y=18 click=left`, `shot a.png window=true`. Menus and lists use the functions in `editor/widgets.cpp` (`beginMenu menuItem beginCombo option listRow checkbox`), not the ones of ImGui.
+- Plants (many loose leaves or blades, found by `findSheets` in cook.cpp) get levels of detail with fewer but larger leaves, down to about 32 triangles. Rays use a level two steps coarser (`rayLod`). Plants of one model that sway in the wind share a few moving copies per level (`makeCopies` in scene.cpp), refitted every fourth frame.
+- Radiance cache: besides the light every cell remembers the average colour of its surface (`cacheColor`). Blurred rays take both from there and do not run the material shader, the most expensive part of a hit. Sharp reflections and refractions run it.
+- Rays carry a mask (`RAYMASK_*` in shared.h): scattered light passes through clear water and panes, `RAYMASK_SELECTED` finds the selection for the outline of the editor (passes/outline.hlsl).
+- Editor keys: right mouse + WASD flies, F frames, W/E/R move, turn, scale, Q select, X local or world, G grid, Ctrl+P play, Ctrl+S/Z/Y/D/C/V/A, F2 rename.
+- What a finished game needs to know about shaders goes through `custom::package()` and the manifest. A field missing there (`shared`) made built games half as fast as the editor. `ez.exe --remote` lets `ctl` measure a finished game.
+
+## New version
+
+`core.cmd publish 0.3.0 "What is new"` writes the version (engine/base/base.h) and CHANGELOG.md, copies the sources to the clone of the repository (`Documents/GitHub/core`), commits and pushes. `.github/workflows/release.yml` then builds it on GitHub and makes the release: `CoreSetup.exe`, `update.zip`, `files.json` (tools/release.py). An installed editor looks for a new release at its start and every six hours, shows the update button, loads only the files that differ, renames the old ones and starts again (app/update.cpp). A folder without `installed.json`, such as this one, is never updated. Run `core.cmd test` before.
+
+- DLSS: `nvngx_dlss*.dll` (NVIDIA RTX SDKs licence), FSR: AMD FidelityFX (own licence of AMD, may be passed on, no reverse engineering). `licenses.txt` goes into every finished game.

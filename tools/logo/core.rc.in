@@ -1,0 +1,24 @@
+#include <windows.h>
+1 ICON "@CMAKE_SOURCE_DIR@/tools/logo/core.ico"
+@CORE_EXTRA@
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION @CORE_VERSION_NUMBERS@
+PRODUCTVERSION @CORE_VERSION_NUMBERS@
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "@CORE_WHAT@"
+      VALUE "FileVersion", "@CORE_VERSION@"
+      VALUE "ProductName", "Core Engine"
+      VALUE "ProductVersion", "@CORE_VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

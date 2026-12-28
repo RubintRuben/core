@@ -1,0 +1,49 @@
+// Volumetric fog in a camera aligned grid: sun, lamps and bounced light with ray traced shadows, accumulated over time, then summed up along the view rays.
+#include "include/light.hlsl"
+#ifdef FAST
+#include "include/fast.hlsl"
+#else
+#include "include/cache.hlsl"
+#endif
+struct Push { uint scatter, history, result, w, h, d, depth, reset; };
+ConstantBuffer<Push> g : register(b0);
+float3 froxelRay(float2 xy) { return normalize(primaryRay((xy + 0.5) / float2(g.w, g.h))); }
+float froxelDistance(float z) { return g_frame.fogRange * sq(z / g.d); }
+float4 density(float3 p, float dist, out float3 glow) { // scattering colour * density, density
+    float e = dist > g_frame.fogColor.w ? g_frame.fogDensity * exp(-g_frame.fogHeightFalloff * max(p.y, -50)) : 0; float3 c = g_frame.fogColor.rgb * e; glow = 0; StructuredBuffer<FogBox> b = ResourceDescriptorHeap[g_frame.fogBoxes];
+    for (uint i = 0; i < g_frame.fogBoxCount; i++) {
+        const FogBox v = b[i]; const float3 l = mulPoint(v.toLocal, p); const float r = v.shape.x > 0 ? length(l) * 2 : max3(abs(l)) * 2; if (r >= 1) continue; float a = v.color.w * saturate((1 - r) / max(v.shape.y, 1e-3));
+        if (v.shape.z > 0) { float3 q = p / max(v.shape.w, 0.01) + v.wind.xyz * g_frame.prevCameraPos.w; float n = 0, k = 0.5; for (uint o = 0; o < 3; o++) { const float3 f = frac(q), s = f * f * (3 - 2 * f); const int3 c0 = int3(floor(q)); float x = 0; for (uint j = 0; j < 8; j++) { const int3 h = int3(j & 1, (j >> 1) & 1, j >> 2); const uint3 u = uint3(c0 + h); const float3 w = lerp(1 - s, s, float3(h)); x += w.x * w.y * w.z * float(pcg(u.x + pcg(u.y + pcg(u.z))) >> 8) / 16777216.0; } n += x * k; k *= 0.5; q = q * 2.1 + 5.3; } a *= saturate(lerp(1, (n - 0.3) * 3, v.shape.z)); }
+        e += a; c += v.color.rgb * a; glow += v.color.rgb * v.wind.w * a;
+    } return float4(c, e);
+}
+float phase(float c) { const float k = g_frame.fogAnisotropy; return (1 - k * k) / (4 * PI * pow(max(1 + k * k - 2 * k * c, 1e-3), 1.5)); }
+[numthreads(4, 4, 4)] void inject(uint3 id : SV_DispatchThreadID) {
+    if (any(id >= uint3(g.w, g.h, g.d))) return; RWTexture3D<float4> o = ResourceDescriptorHeap[g.scatter]; Rng rng = makeRngWhite(id.xy, g_frame.frameIndex, 300 + id.z); const float3 dir = froxelRay(float2(id.xy) + (float2(rng.white(), rng.white()) - 0.5)), mid = froxelRay(id.xy); const float da = froxelDistance(id.z), db = froxelDistance(id.z + 1), t = lerp(da, db, rng.white());
+    Texture2D<float> hzb = ResourceDescriptorHeap[g_frame.hzb]; const uint mip = min(uint(log2(max(float(g_frame.hzbW) / g.w, 1))) + 1, g_frame.hzbMips - 1); const float2 uv = (float2(id.xy) + 0.5) / float2(g.w, g.h); const float far = g_frame.cameraPos.w / max(hzb.SampleLevel(s_clamp, uv, mip), 1e-9), cosv = dot(mid, -g_frame.view[2].xyz);
+    const float3 p = g_frame.cameraPos.xyz + dir * t, c = g_frame.cameraPos.xyz + mid * lerp(da, db, 0.5); float3 glow; float4 m = density(p, t, glow); float4 past = 0; bool known = false;
+    if (!g.reset) { const float4 q = mul(g_frame.prevWorldToClipNoJitter, float4(c, 1)); const float3 w = float3(q.x / q.w * 0.5 + 0.5, 0.5 - q.y / q.w * 0.5, sqrt(saturate(distance(c, g_frame.prevCameraPos.xyz) / g_frame.fogRange))); if (q.w > 0 && all(w > 0) && all(w < 1)) { Texture3D<float4> h = ResourceDescriptorHeap[g.history]; past = h.SampleLevel(s_clamp, w, 0); known = past.w >= 0; } } // hidden cells hold -1000: the smallest share of one makes the mix negative. With -1 it could end just above 0, light without density, and that shines as a row of bright dots
+    if (known && ((id.x + id.y + id.z + g_frame.frameIndex) & 1)) { o[id] = past; return; } if (da * cosv > far * 1.05 + 0.2) { o[id] = float4(0, 0, 0, -1000); return; } // hidden behind a surface: nobody looks at it
+    float3 L = 0; if (m.w > 0) {
+        for (uint k = 0; k < 2; k++) {
+            float3 l = 0, e = 0; float dist = FLT_BIG; if (k == 0) { if (!sunEnabled()) continue; l = sunDirectionSample(float2(rng.white(), rng.white())); e = g_frame.sunColor.rgb * phase(dot(dir, l)); }
+            else { if (g_frame.lightCount == 0) break; float sum = 0, sel = 0; for (uint i = 0; i < 6; i++) { LightPick q = pickLight(rng); pickTriangle(q, rng); const LightSample s = sampleLight(q.L, q.prim, p, float2(rng.white(), rng.white())); const float3 x = s.irradiance * phase(dot(dir, s.dir)); const float y = luminance(x), v = y * q.invPdf / 6; sum += v; if (rng.white() * sum < v) { l = s.dir; dist = s.dist * 0.98; e = x; sel = y; } } if (sel <= 0) break; e *= sum / sel; }
+#ifdef FAST
+            if (k > 0 || sunVisible(p) > 0) L += e;
+#else
+            if (!traceShadow(p, l, dist, rng.white())) L += e;
+#endif
+        }
+#ifdef FAST
+        L += (skyLight(float3(0, 1, 0)) * 0.5 + g_frame.groundColor.rgb * 0.5) * (topHeight(SHADOW_TOP, p.xz) > p.y + 0.3 ? 0.3 : 1);
+#else
+        if ((pcg(id.x + pcg(id.y + pcg(id.z + g_frame.frameIndex))) & 1) == 0) { const float z = rng.white() * 2 - 1, a = rng.white() * 2 * PI; const float3 d = float3(sqrt(1 - z * z) * float2(cos(a), sin(a)), z); const Hit h = traceClosest(p, d, FLT_BIG, rng.white(), RAYMASK_SCATTER); float3 r;
+            if (!h.valid) r = skyRadiance(d, 3); else { float3 n, a, glow, through; uint flags, cell; hitPlace(h.instance, h.geometry, h.prim, d, n, flags, through); const float4 c = cacheLookup(p + d * h.t, n, rng, cell); if (!cacheColor(cell, a, glow) || c.w <= 0) { a = 0.3; glow = 0; } r = a * c.rgb + glow; } L += min(r, 4 * luminance(g_frame.groundColor.rgb) + 8 / max(g_frame.exposure, 1e-6)) * 2; } // every second time, twice as much
+#endif
+    }
+    const float4 now = float4(min(finite3(m.rgb * L + glow) * g_frame.exposure, 60000), m.w), old = float4(past.rgb * (g_frame.exposure / max(g_frame.prevExposure, 1e-9)), past.w); o[id] = known ? lerp(old, float4(min(now.rgb, max(old.rgb * 8, 0.05)), now.w), 0.06) : now;
+}
+[numthreads(8, 8, 1)] void integrate(uint2 id : SV_DispatchThreadID) { // front to back: light that arrives, and how much of the background is left
+    if (any(id >= uint2(g.w, g.h))) return; Texture3D<float4> s = ResourceDescriptorHeap[g.scatter]; RWTexture3D<float4> o = ResourceDescriptorHeap[g.result]; float3 L = 0; float T = 1;
+    for (uint z = 0; z < g.d; z++) { float4 v = max(s[uint3(id, z)], 0); if (v.w > 1e-6) { float3 sum = v.rgb / v.w * 2; float n = 2; for (int i = 0; i < 8; i++) { const int j = i < 4 ? i : i + 1; const int2 q = int2(id) + (int2(j % 3, j / 3) - 1) * (1 + int(z & 1)); if (any(q < 0) || any(q >= int2(g.w, g.h))) continue; const float4 k = s[uint3(q, z)]; if (k.w > 1e-6) { sum += k.rgb / k.w; n++; } } v.rgb = sum / n * v.w; } const float len = froxelDistance(z + 1) - froxelDistance(z), a = exp(-v.w * len); L += T * v.rgb * (v.w > 1e-6 ? (1 - a) / v.w : len); T *= a; o[uint3(id, z)] = float4(min(L / g_frame.exposure, 60000), T); }
+}
