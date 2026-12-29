@@ -9,6 +9,7 @@ public:
     void start(World& w); void stop(); void update(World& w, float3 listener, quat rotation, f32 dt = 1 / 60.f); // mirrors AudioSource components
     // Paths may contain * for a random one of several files: "assets/step*.wav". Buses are made by using their name; music, voice and sfx exist
     void play(string_view path, f32 volume = 1, f32 pitch = 1, string_view bus = "sfx"); // fire and forget, not positioned
+    void playHere(string_view path, f32 volume = 1, f32 pitch = 1, string_view bus = "sfx", f32 room = 1); // made by the listener: the own gun, steps, breath. Close to both ears, and the room answers
     void stopSound(string_view path); // fades out whatever plays this file
     void playAt(string_view path, float3 position, f32 volume = 1, f32 pitch = 1, f32 maxDistance = 50, string_view bus = "sfx");
     void music(string_view path, f32 fadeSeconds = 1, f32 volume = 1);                // loops, cross fades from the music before; an empty path fades out

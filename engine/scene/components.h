@@ -7,7 +7,7 @@ struct MeshRenderer { AssetRef model; i32 part = -1; /* -1 = whole model */ vect
 struct Light { i32 type = 0; /* Point, Spot, Rect */ float3 color{1, 1, 1}; f32 intensity = 1500; /* lumens */ f32 range = 25, radius = 0.05f; f32 innerAngle = 25, outerAngle = 35; float2 size{1, 1}; bool enabled = true; };
 struct Camera { f32 fov = 60, nearPlane = 0.05f; bool active = true; };
 struct RigidBody { i32 motion = 2; /* Static, Kinematic, Dynamic */ f32 mass = 0; /* 0 = from volume */ f32 friction = 0.6f, restitution = 0.1f, linearDamping = 0.05f, angularDamping = 0.05f, gravityScale = 1; bool ccd = false, sensor = false, lockRotation = false, plane2D = false; };
-struct Collider { i32 shape = 0; /* Auto, Box, Sphere, Capsule, ConvexHull, Mesh */ float3 size{1, 1, 1}; float3 center; i32 layer = 0, collidesWith = -1; /* bit mask of layers */ f32 absorb = .12f; /* sound */ };
+struct Collider { i32 shape = 0; /* Auto, Box, Sphere, Capsule, ConvexHull, Mesh */ float3 size{1, 1, 1}; float3 center; i32 layer = 0, collidesWith = -1; /* bit mask of layers */ f32 absorb = -1; /* sound; -1 = the name of the material tells */ };
 struct Joint { // ties this rigid body to another one, or to the world
     i32 type = 0; /* Fixed, Point, Hinge, Slider, Distance, Cone */ Entity target; float3 anchor, targetAnchor, axis{0, 1, 0}; float2 limits; f32 spring = 0, damping = .5f; i32 motor = 0; /* Off, Speed, Position */ f32 motorTarget = 0, motorForce = 1000, friction = 0, breakForce = 0; bool collide = false;
     bool broken = false; f32 value = 0; // read only: value = angle in degrees or metres along the axis
@@ -32,7 +32,7 @@ struct Bone { string name; float3 position, rotation; }; // the entity follows t
 struct IkTarget { // child of a character: the bone reaches for this entity, or looks at it
     string bone; i32 mode = 0; /* Reach, LookAt, Foot */ f32 weight = 1; bool matchRotation = false; float3 forward{0, 0, 1}, pole; f32 maxAngle = 75; f32 offset = 0; // internal
 };
-struct AudioSource { AssetRef clip; f32 volume = 1, pitch = 1, minDistance = 1, maxDistance = 50; bool loop = false, playOnStart = true, spatial = true, traced = true; string bus = "sfx"; f32 vary = 0; };
+struct AudioSource { AssetRef clip; f32 volume = 1, pitch = 1, minDistance = 1, maxDistance = 50; bool loop = false, playOnStart = true, spatial = true, traced = true; string bus = "sfx"; f32 vary = 0, echo = 1; };
 struct NavAgent { // walks to `target` or `destination` around everything in the way; see nav/nav.h
     Entity target; float3 destination; bool moving = false; f32 speed = 3.5f, acceleration = 14, turn = 540, radius = .35f, height = 1.8f, stop = .5f, avoid = 1;
     bool arrived = false, stuck = false; float3 velocity; f32 distance = 0; // read only: stuck = there is no way, it goes as close as possible

@@ -7,7 +7,7 @@ class Effects : NoCopy {
 public:
     static void registerPipelines(); ~Effects();
     void gather(World& w, const float3& eye, gpu::FrameConstants& f, const Environment& env, bool reference); // before the frame constants go to the GPU
-    void decals(rhi::Cmd& c); void fog(rhi::Cmd& c, rhi::Texture& viewDepth, u32 young, bool fast); // young: pictures since the last cut
+    void decals(rhi::Cmd& c); void fog(rhi::Cmd& c, rhi::Texture& viewDepth, u32 young); // young: pictures since the last cut
      // fog: radiance cache in UAV state, depth pyramid finished
     rhi::Texture* camera(rhi::Cmd& c, rhi::Texture& src, rhi::Texture& motion, rhi::Texture& viewDepth, const PostProcess& p, f32 fov, f32 dt, bool reset); // returns src when nothing is on
 private:

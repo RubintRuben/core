@@ -1056,6 +1056,89 @@ def test_sound():
     near(k, 440, 5, 'pitch')
 
 
+def house(door='90'):
+    """A room of 6 x 3 x 6 m with a door towards the sun, in grey"""
+    walls = [('0,-.1,0', '8,.2,8'), ('0,3.1,0', '6.4,.2,6.4'), ('0,1.5,-3.1', '6.4,3,.2'), ('-3.1,1.5,0', '.2,3,6'), ('3.1,1.5,0', '.2,3,6'), ('-1.85,1.5,3.1', '2.7,3,.2'), ('1.85,1.5,3.1', '2.7,3,.2'), ('0,2.6,3.1', '1,.8,.2')]
+    return ['scene.new'] + [f'add Wall{i} position={p} scale={q} MeshRenderer={{model:"core:cube",materials:["assets/materials/grey.mat"]}}' for i, (p, q) in enumerate(walls)] + \
+           [f'add Hinge position=-.5,0,3.1 rotation=0,{door},0', 'add Door parent=Hinge position=.5,1.1,0 scale=1,2.2,.06 MeshRenderer={model:"core:cube",materials:["assets/materials/grey.mat"]}', 'set Environment Environment={sunElevation:35,sunAzimuth:0} PostProcess={autoExposure:false,manualEv:6,videoNoise:0}', 'render.set denoiser=BuiltIn quality=Performance upscaler=DLSS']
+
+
+def shot(name, frames=0):
+    return f'shot "{(WORK / name).as_posix()}.png" frames={frames}'
+
+
+def soft(name):
+    return picture(WORK / f'{name}.png').mean(2)[:360, :640].reshape(36, 10, 64, 10).mean((1, 3))
+
+
+def test_calm():
+    """The light of a room that nobody touches stands still, and is the same with rays and with shadow maps"""
+    note, level = [], []
+    for mode in ('RayTraced', 'Fast'):
+        run('\n'.join(house('0') + ['add Lamp position=1,2.4,-1 Light={intensity:900}', f'render.set lighting={mode}', 'cam position=-2.4,1.6,2 rotation=-5,-40,0', 'wait 120'] + [x for i in range(10) for x in ('wait 9', shot(f'calm{i}'))]))
+        a = np.stack([soft(f'calm{i}') for i in range(10)])
+        level.append(a.mean())
+        swims = a.std(0)
+        assert a.mean() > 15 and swims.mean() < .8 and np.percentile(swims, 99) < 4, f'{mode}: patches swim by {swims.mean():.2f}, {np.percentile(swims, 99):.1f} at the worst places'
+        note.append(f'{mode} {swims.mean():.2f}')
+    assert abs(level[0] - level[1]) < .08 * level[0], f'the room is {level[0]:.0f} bright with rays and {level[1]:.0f} without'
+    return 'of 255: ' + ', '.join(note)
+
+
+def test_trail():
+    """The light of a torch leaves nothing behind where it was, and a room follows its door"""
+    note = []
+    for mode in ('RayTraced', 'Fast'):
+        turn = [x for i in range(1, 21) for x in (f'set Torch rotation=0,{35 - i * 3.5},0', 'wait 1')]
+        run('\n'.join(house('0') + ['add Torch position=0,1.5,2.4 rotation=0,35,0 Light={type:Spot,intensity:900,innerAngle:12,outerAngle:20,radius:.02,range:30}', f'render.set lighting={mode}', 'cam position=0,1.5,2.4 rotation=0,0,0', 'wait 90', shot('torch0')] + turn + [shot('torch1'), 'wait 90', shot('torch2')]
+                          + ['rm Torch', 'wait 90', shot('door0'), 'set Hinge rotation=0,90,0', 'wait 24', shot('door1'), 'wait 120', shot('door2')]))
+        a, b, c = (soft(f'torch{i}') for i in range(3))
+        was = (a > c + 60)
+        assert was.sum() > 40, 'the torch shines on the wall'
+        left = ((b - c)[was] / (a - c)[was]).mean()
+        assert left < .12, f'{mode}: {100 * left:.0f}% of the light is still where the torch was'
+        a, b, c = (soft(f'door{i}').mean() for i in range(3))
+        assert c > a + 10, f'the open door lets light in: {a:.0f}, {c:.0f}'
+        late = (c - b) / (c - a)
+        assert abs(late) < .3, f'{mode}: {100 * late:.0f}% of the light is missing 0.4 s after the door has opened'
+        note.append(f'{mode}: torch {100 * left:.0f}%, door {100 * late:.0f}%')
+    return 'left behind: ' + ', '.join(note)
+
+
+def test_echo():
+    """A closed box rings as long and as loud as the formula says, the open air does not. The player's own sounds go through the room as well"""
+    (P / 'assets/snd').mkdir(parents=True, exist_ok=True)
+    click = np.zeros((4800, 2))
+    click[0] = .5
+    with wave.open(str(P / 'assets/snd/click.wav'), 'wb') as f:
+        f.setparams((2, 2, 48000, 0, 'NONE', ''))
+        f.writeframes((click * 32767).astype('<i2').tobytes())
+    X, Y, Z, soak = 10, 3, 6, .05
+    walls = [((0, -.2, 0), (X + 1, .4, Z + 1)), ((0, Y + .2, 0), (X + 1, .4, Z + 1)), ((-X / 2 - .2, Y / 2, 0), (.4, Y, Z + 1)), ((X / 2 + .2, Y / 2, 0), (.4, Y, Z + 1)), ((0, Y / 2, -Z / 2 - .2), (X + 1, Y, .4)), ((0, Y / 2, Z / 2 + .2), (X + 1, Y, .4))]
+    listen = lambda name, play: ['wait 40', 'audio.record', f'audio play=assets/snd/click.wav {play}', 'wait 200', f'audio.record path="{(WORK / name).as_posix()}.wav"', 'audio']
+    r = run('\n'.join(['scene.new'] + [f'add Wall{i} position={",".join(map(str, p))} scale={",".join(map(str, q))} MeshRenderer.model=core:cube Collider={{absorb:{soak}}}' for i, (p, q) in enumerate(walls)]
+            + ['add Player position=1.3,0,.6 CharacterController={}', 'set Camera position=1.3,1.6,.6', 'play', *listen('echo_in', 'here=true'), *listen('echo_flat', ''), 'audio bus=sfx volume=0', *listen('echo_off', 'here=true'), 'audio bus=sfx volume=1', 'set Player position=200,0,0', 'set Camera position=200,1.6,0', *listen('echo_out', 'here=true'), 'stop']))
+    rooms = [x for x in r if 'reverbSeconds' in x and 'levels' in x][1::2]
+    V, S = X * Y * Z, 2 * (X * Y + Y * Z + X * Z)
+    seconds, level = .161 * V / (-S * math.log(1 - soak)), math.sqrt(16 * math.pi * (1 - soak) / (S * soak))
+    near(rooms[0]['reverbSeconds'], seconds, .3 * seconds, 'how long the room rings')
+    near(rooms[0]['reverbLevel'], level, .3 * level, 'how loud the room answers')
+
+    def answer(name):  # energy after the click against the click itself
+        with wave.open(str(WORK / f'{name}.wav')) as f:
+            a = np.frombuffer(f.readframes(f.getnframes()), '<i2').reshape(-1, 2) / 32767
+        i = np.abs(a).max(1).argmax()
+        return 10 * math.log10(max((a[i + 60:] ** 2).sum(), 1e-9) / max((a[i:i + 20] ** 2).sum(), 1e-9))
+    inside, flat, out = answer('echo_in'), answer('echo_flat'), answer('echo_out')
+    assert inside > -3, f'the own click rings in the room: {inside:.0f} dB'
+    assert flat < -30, f'a sound of the interface has no room: {flat:.0f} dB'
+    assert out < -30, f'nothing answers in the open air: {out:.0f} dB'
+    with wave.open(str(WORK / 'echo_off.wav')) as f:
+        rest = np.abs(np.frombuffer(f.readframes(f.getnframes()), '<i2')[2000:]).max()
+    assert rest < 40, f'a channel that is off has no echo: {rest}'
+    return f'{rooms[0]["reverbSeconds"]:.1f} s (formula {seconds:.1f}), level {rooms[0]["reverbLevel"]:.1f} (formula {level:.1f}), outside {out:.0f} dB'
+
+
 def test_effects():
     """Particles, decals, fog, depth of field: each one has to be visible, with every upscaler"""
     names = ['none', 'fire', 'decal', 'fog', 'dof'] + [f'up{i}' for i in range(4)]

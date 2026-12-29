@@ -1,10 +1,6 @@
 // Volumetric fog in a camera aligned grid: sun, lamps and bounced light with ray traced shadows, accumulated over time, then summed up along the view rays.
 #include "include/light.hlsl"
-#ifdef FAST
-#include "include/fast.hlsl"
-#else
 #include "include/cache.hlsl"
-#endif
 struct Push { uint scatter, history, result, w, h, d, depth, young; /* pictures since the last cut */ };
 ConstantBuffer<Push> g : register(b0);
 float3 froxelRay(float2 xy) { return normalize(primaryRay((xy + 0.5) / float2(g.w, g.h))); }
@@ -36,10 +32,6 @@ float3 lampLight(float3 p, float3 dir, inout Rng rng, out float3 l, out float di
     for (uint n0 = 0; n0 < 4 && !open; n0++) { const float2 xy = float2(id.xy) + float2(rng.white(), rng.white()) - 0.5; dir = froxelRay(xy); const float vd = seen[uint2(clamp((xy + 0.5) / float2(g.w, g.h), 0, 0.9999) * float2(g_frame.renderW, g_frame.renderH))], wall = vd > 0 ? vd / max(dot(dir, -g_frame.view[2].xyz), 1e-3) * 0.995 : FLT_BIG; if (wall > da) { open = true; end = min(db, wall); } }
     if (!open) { o[id] = known ? past : 0; return; } const float t = lerp(da, end, rng.white()); const float3 p = g_frame.cameraPos.xyz + dir * t; if (!even) m = density(p, t, glow);
     float3 L = 0, lamp = 0; if (m.w > 0) {
-#ifdef FAST
-        if (sunEnabled() && sunVisible(p) > 0) L += g_frame.sunColor.rgb * phase(dot(dir, sunDirectionSample(float2(rng.white(), rng.white()))));
-        float3 l; float dist; lamp = lampLight(p, dir, rng, l, dist); L += (skyLight(float3(0, 1, 0)) * 0.5 + g_frame.groundColor.rgb * 0.5) * openShare(p);
-#else
         // 0 sun, 1 one of the lamps, 2 is there a roof, 3 (one cell of eight after a cut, later one of twenty: their light gathers in the cache) what light comes from somewhere. All of them share one copy of the ray traversal: with a copy for each kind the driver hung now and then and left bright spots in the air
         bool roof = false, asked = false; float3 found = 0; const bool ask = (pcg(id.x + pcg(id.y + pcg(id.z + g_frame.frameIndex))) % (g.young < 48 ? 8 : 20)) == 0;
         [loop] for (uint k = 0; k < 4; k++) {
@@ -53,7 +45,6 @@ float3 lampLight(float3 p, float3 dir, inout Rng rng, out float3 l, out float di
         }
         // Light from the sky and from everything around. One ray for a cell is noise that stays visible as blotches for a second after every turn; neighbours see almost the same, so all of them put their rays into one value for a wide piece of the air
         const float4 air = cacheAir(p, roof, rng); L += air.rgb; if (asked) { cacheInsertAir(p, roof, found, rng.white()); if (air.w <= 0) L += found * 2; }
-#endif
     }
     // A lamp that is picked once in a thousand times counts a thousand times then: such a spark may not outshine what is around. Measured by the average of the neighbours: with the cell's own past as the measure (0.4), dark cells stayed dark
     // and bright ones bright for ever, and stripes and spots grew in the air of every dark room. Sun and air need no limit

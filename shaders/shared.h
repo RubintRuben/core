@@ -17,6 +17,7 @@ using uint = u32; struct uint2 { u32 x, y; }; struct uint4 { u32 x, y, z, w; }; 
 #define INST_FORCE_ALPHA 8u    // material override needs alpha testing although the mesh is opaque
 #define INST_MOVED 16u
 #define INST_PANE 64u            // flat glass or water
+#define INST_BULB 128u           // all of that is small: lighting = Fast takes it for a round lamp
 #define INST_LIGHT 32u           // its emissive geometry is in the light list and sampled directly
 
 #define MAT_ALPHA_MASK 1u
@@ -33,7 +34,7 @@ using uint = u32; struct uint2 { u32 x, y; }; struct uint4 { u32 x, y, z, w; }; 
 #define LIGHT_SPHERE 0u
 #define LIGHT_SPOT 1u
 #define LIGHT_RECT 2u
-#define LIGHT_MESH 3u          // emissive geometry: extra = instance, dx = geometry index inside the mesh
+#define LIGHT_MESH 3u          // emissive geometry: extra = instance, dx = geometry index inside the mesh, dy dz cosOuter = mean intensity, cosInner = 1: a small one
 
 #define RAYMASK_ALL 7u
 #define RAYMASK_SELECTED 8u    // outline of the editor
@@ -153,16 +154,14 @@ struct FrameConstants {
     float4 weather;                        // rain, wetness, clouds, share of the sun that gets through them
     float4 wind;                           // direction (x, z), strength, how far it has blown, in metres
     uint4 lampShadows;                     // lights with a shadow map
-    int4 openCells;                        // which part of the sky every place sees: first cell; w = 1: there are cells
-    uint openMap, openAge, glowMap, glowOut;          // glowMap: light of the surfaces that the camera has seen in these cells
-    float4 lightHold, lightStale;          // spheres: a lamp may just be flashing (the light cache waits), a lamp has changed for good (the light cache learns anew)
-    uint lightEpoch, pad0, pad1, pad2;     // counts the changes, 1 to 255
+    float4 lightHold, lightStale, lightMoved; // spheres: a lamp may just be flashing (the light cache waits), a lamp has changed for good (the light cache learns anew)
+    uint lightEpoch, relit; float lightSpeed; uint pad2; // counts the changes, 1 to 255; relit: one has just happened; how fast the lamps, doors and other large things in lightMoved move or turn, 0 to 1
 };
 #define FRAME_FLAG_REFERENCE 1u
 #define FRAME_FLAG_SKY_ENVMAP 2u
 #define FRAME_FLAG_NO_CACHE 4u
 #define FRAME_FLAG_WHITE_NOISE 16u        // independent samples in time, required by DLSS Ray Reconstruction
-#define FRAME_FLAG_FAST 32u               // no rays: shadow maps and what the picture knows
+#define FRAME_FLAG_FAST 32u               // shadow maps instead of rays for the sun and the lamps
 #define FRAME_FLAG_PANES 64u              // with rays: flat glass and water are drawn over the finished picture
 #define FRAME_FLAG_WHITE 8u                // lighting only view: white materials
 

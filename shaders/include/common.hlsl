@@ -80,11 +80,9 @@ uint materialIndex(Instance inst, Geometry g) {
 Material loadMaterial(uint i) { StructuredBuffer<Material> b = ResourceDescriptorHeap[g_frame.materials]; return b[i]; }
 
 // Self intersection free ray origins (Waechter & Binder, Ray Tracing Gems)
-float3 offsetRay(float3 p, float3 n) {
-    int3 o = int3(256.0 * n);
-    float3 q = float3(asfloat(asint(p.x) + (p.x < 0 ? -o.x : o.x)), asfloat(asint(p.y) + (p.y < 0 ? -o.y : o.y)), asfloat(asint(p.z) + (p.z < 0 ? -o.z : o.z)));
-    return float3(abs(p.x) < 1.0 / 32.0 ? p.x + n.x / 65536.0 : q.x, abs(p.y) < 1.0 / 32.0 ? p.y + n.y / 65536.0 : q.y, abs(p.z) < 1.0 / 32.0 ? p.z + n.z / 65536.0 : q.z);
-}
+// Start of a ray at a surface. The place is known the less exactly the further it is from the middle of the world and from the eye (it is computed from the depth of the picture): the distance grows with both.
+// Steps of the last digits of each coordinate alone are not enough: a door that stands almost on a plane through the middle of the world threw its shadow on itself, in stripes
+float3 offsetRay(float3 p, float3 n) { return p + n * (2e-5 + 4e-6 * (max3(abs(p)) + max3(abs(p - g_frame.cameraPos.xyz)))); }
 // Sharp history lookup in 5 taps: repeated bilinear filtering would blur whatever is accumulated
 float3 catmullRom(Texture2D<float4> t, float2 uv, float2 size) {
     float2 p = uv * size, c = floor(p - 0.5) + 0.5, f = p - c, w0 = f * (-0.5 + f * (1 - 0.5 * f)), w1 = 1 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2, o = w2 / w12, u0 = (c - 1) / size, u3 = (c + 2) / size, u12 = (c + o) / size;

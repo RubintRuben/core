@@ -33,6 +33,9 @@ LightSample sampleLight(Light L, uint prim, float3 p, float2 u) {
 void lightBounds(Light L, out float3 c, out float r) { // a sphere around the light source
     c = float3(L.px, L.py, L.pz); r = L.radius; if (L.type == LIGHT_RECT) r = length(float2(L.cosInner, L.cosOuter));
 }
+bool asLamp(inout Light L) { // for lighting = Fast: small glowing things count as round lamps, without any noise. Large ones are left to the rays that hit them
+    if (L.type != LIGHT_MESH) return true; if (L.cosInner <= 0) return false; L.type = LIGHT_SPHERE; L.cr = L.dy; L.cg = L.dz; L.cb = L.cosOuter; return true;
+}
 // Can this light be seen at p at all, at the current exposure? In daylight most lamps cannot, and looking at one costs far more than this test.
 // f0 and alpha describe the highlight of the surface; f0 = 0 leaves it out.
 bool lightMatters(Light L, float3 p, float3 n, float3 v, float f0, float alpha);
@@ -63,9 +66,9 @@ void pickTriangle(inout LightPick k, inout Rng rng) { // a uniform triangle for 
 float3 sunDirectionSample(float2 u) { float r = g_frame.sunColor.w; if (r <= 0) return g_frame.sunDirection.xyz; float3 t, b; basis(g_frame.sunDirection.xyz, t, b); float2 d = diskSample(u) * r; return normalize(g_frame.sunDirection.xyz + t * d.x + b * d.y); }
 bool sunEnabled() { return g_frame.sunDirection.y > -0.05 && max3(g_frame.sunColor.rgb) > 0; }
 
-// Irradiance / pi arriving at a diffuse receiver from the sun and one resampled local light. Used at secondary hits.
-float3 directIrradiance(float3 p, float3 n, float3 gn, inout Rng rng, bool sunOnly, out bool sunVisible) {
-    float3 o = offsetRay(p, gn), sum = 0; sunVisible = false;
+// Irradiance / pi arriving at a diffuse receiver from one resampled local light, and from the sun. Used at secondary hits.
+float3 directIrradiance(float3 p, float3 n, float3 gn, inout Rng rng, bool sunOnly, out float3 sun) {
+    float3 o = offsetRay(p, gn), sum = 0; sun = 0;
     for (uint k = 0; k < (sunOnly ? 1 : 2); k++) { // 0 = sun, 1 = local lights; one shared shadow ray keeps the shader small
         float3 l = n, e = 0; float dist = FLT_BIG;
         if (k == 0) { if (sunEnabled()) { l = sunDirectionSample(rng.next2()); e = g_frame.sunColor.rgb * saturate(dot(n, l)); } }
@@ -74,7 +77,7 @@ float3 directIrradiance(float3 p, float3 n, float3 gn, inout Rng rng, bool sunOn
             for (uint i = 0; i < M; i++) { LightPick q = pickLight(rng); if (!lightMatters(q.L, p, n, n, 0, 0)) continue; pickTriangle(q, rng); LightSample s = sampleLight(q.L, q.prim, p, float2(rng.white(), rng.white())); s.irradiance *= saturate(dot(n, s.dir)); float t = luminance(s.irradiance), w = t * q.invPdf / M; wSum += w; if (rng.white() * wSum < w) { l = s.dir; dist = s.dist * 0.999; e = s.irradiance; sel = t; } }
             e *= sel > 0 ? wSum / sel : 0;
         }
-        if (max3(e) > 0 && dot(gn, l) > 0 && !traceShadow(o, l, dist, rng.white())) { sum += e * INV_PI; if (k == 0) sunVisible = true; }
+        if (max3(e) > 0 && dot(gn, l) > 0 && !traceShadow(o, l, dist, rng.white())) { if (k == 0) sun = e * INV_PI; else sum += e * INV_PI; }
     }
     return sum;
 }

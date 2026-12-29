@@ -1,11 +1,7 @@
 // GPU particles. Every emitter owns a ring of particles: new ones overwrite the oldest. One dispatch simulates all emitters, traces collisions against the
 // real scene and lights a quarter of the particles; the visible ones go through a counting sort by distance and are drawn before the upscaler.
 #include "include/light.hlsl"
-#ifdef FAST
-#include "include/fast.hlsl"
-#else
 #include "include/cache.hlsl"
-#endif
 struct Push { uint emitters, particles, chunks, list, counters, sorted, depth, alive; };
 ConstantBuffer<Push> g : register(b0);
 #define SORT_BUCKETS 16384
@@ -20,12 +16,10 @@ float3 swirl(float3 p, float t) { // divergence free, so particles neither bunch
     float3 s = 0; float a = 1; for (uint i = 0; i < 3; i++) { s += a * float3(sin(p.y + t) + cos(p.z - t * 0.7), sin(p.z + t * 0.9) + cos(p.x + t * 0.4), sin(p.x - t * 0.6) + cos(p.y + t * 0.8)); p = float3(p.y * 1.7 + p.z * 0.9, p.z * 1.7 - p.x * 0.9, p.x * 1.7 + p.y * 0.6) + 3.1; a *= 0.55; } return s * 0.5;
 }
 float particleSize(Emitter e, Particle p) { return p.size * lerp(1, e.sizes.z, saturate(p.age / p.life)); }
-#ifndef FAST
 float3 hitNormal(Hit h, float3 dir, out float3 albedo, out float3 emission) { // flat normal towards the ray, plus the untextured material
     Instance inst = loadInstance(h.instance); Geometry geo = loadGeometry(loadMesh(inst.mesh).rayGeometryOffset + h.geometry); const uint3 i = loadIndices(geo, h.prim); const float3 a = mulPoint(inst.world, loadPosition(geo, i.x));
     const float3 n = safeNormalize(cross(mulPoint(inst.world, loadPosition(geo, i.y)) - a, mulPoint(inst.world, loadPosition(geo, i.z)) - a)); Material m = loadMaterial(materialIndex(inst, geo)); albedo = m.baseColor.rgb * (m.texBase != NO_INDEX ? 0.5 : 1); emission = float3(m.emissiveR, m.emissiveG, m.emissiveB) * (m.texEmissive != NO_INDEX ? 0.2 : 1); return dot(n, dir) > 0 ? -n : n;
 }
-#endif
 [numthreads(64, 1, 1)] void simulate(uint3 gid : SV_GroupID, uint ti : SV_GroupIndex) {
     StructuredBuffer<uint2> chunks = ResourceDescriptorHeap[g.chunks]; StructuredBuffer<Emitter> es = ResourceDescriptorHeap[g.emitters]; RWStructuredBuffer<Particle> ps = ResourceDescriptorHeap[g.particles];
     const uint2 ch = chunks[gid.x]; const Emitter e = es[ch.x]; const uint idx = ch.y + ti, local = idx - e.first, order = (local + e.capacity - e.spawnStart) % e.capacity; Particle p = ps[idx]; const float dt = e.prevPosition.w; const bool born = order < e.spawnCount;
@@ -41,15 +35,6 @@ float3 hitNormal(Hit h, float3 dir, out float3 albedo, out float3 emission) { //
         if (e.flags & EMIT_FOLLOW) p.position += e.position.xyz - e.prevPosition.xyz; from = p.position; p.velocity += (e.wind.xyz - p.velocity) * (1 - exp(-e.forces.x * dt)); p.velocity.y -= e.wind.w * dt;
         if (e.forces.y > 0) p.velocity += swirl(p.position / max(e.forces.z, 1e-3) * 2, g_frame.prevCameraPos.w * 0.7) * e.forces.y * dt; p.position += p.velocity * dt; Rng own; own.state = p.seed; own.dim = 0; own.frame = 0; p.rotation += lerp(e.spin.z, e.spin.w, own.white()) * dt;
     }
-#ifdef FAST
-    if (dt > 0) { // no rays: the maps from above tell where the ground is, the shadow maps what the sun reaches
-        if (e.flags & EMIT_COLLIDE) { const float h = topHeight(SHADOW_TOP, p.position.xz); if (h > -1e5 && p.position.y < h && from.y > h - 0.3) { const float3 n = normalize(float3(topHeight(SHADOW_TOP, p.position.xz - float2(0.1, 0)) - topHeight(SHADOW_TOP, p.position.xz + float2(0.1, 0)), 0.2, topHeight(SHADOW_TOP, p.position.xz - float2(0, 0.1)) - topHeight(SHADOW_TOP, p.position.xz + float2(0, 0.1)))), vn = n * min(dot(p.velocity, n), 0); p.velocity = (p.velocity - vn) * (1 - e.surface.y) - vn * e.surface.x; p.position.y = h + 0.008; if (e.flags & EMIT_DIE_ON_HIT) { p.life = 0; ps[idx] = p; return; } } }
-        if ((e.flags & EMIT_LIT) && (born || ((idx + g_frame.frameIndex) & 3) == 0)) {
-            const float w = max(0.25, 1 / (1 + p.age / (4 * dt))); p.sun = lerp(p.sun, sunVisible(p.position), w); float3 L = ambientLight(float3(0, 1, 0), topHeight(SHADOW_TOP, p.position.xz) > p.position.y + 0.3 ? 0.35 : 1) * 0.7 * INV_PI;
-            for (uint i = 0; i < min(g_frame.lightCount, 8u); i++) { LightPick q; if (g_frame.lightCount <= 8) { q.light = i; q.prim = 0; q.invPdf = 1; q.L = loadLight(i); } else { q = pickLight(rng); q.invPdf /= 8; } pickTriangle(q, rng); const LightSample s = sampleLight(q.L, q.prim, p.position, 0.5); L += s.irradiance * q.invPdf * lampShadow(q.light, p.position, 0, 0.5) * 0.1; } p.ambient = lerp(p.ambient, min(L, 100), w);
-        }
-    }
-#else
     if (dt > 0) { // k = 0: did it hit something on its way; k = 1: the light that comes from a random direction, a quarter of the particles per frame
         const bool look = (e.flags & EMIT_LIT) && (born || ((idx + g_frame.frameIndex) & 3) == 0); const float w = max(0.12, 1 / (1 + p.age / (4 * dt)));
         for (uint k = 0; k < 2; k++) {
@@ -65,7 +50,6 @@ float3 hitNormal(Hit h, float3 dir, out float3 albedo, out float3 emission) { //
             const bool dark = traceShadow(p.position, l, dist, rng.white()); if (j == 0) p.sun = lerp(p.sun, dark ? 0 : 1, w); else if (!dark) p.ambient += min(add, 100) * w; else p.ambient += 0;
         }
     }
-#endif
     ps[idx] = p; RWByteAddressBuffer cn = ResourceDescriptorHeap[g.counters]; cn.InterlockedAdd(AT_ALIVE, 1);
     const float radius = particleSize(e, p) * 0.75 + length(p.velocity) * e.sizes.w, z = -mul(g_frame.view, float4(p.position, 1)).z, near = g_frame.cameraPos.w; if (z + radius < near) return; for (uint q = 0; q < 4; q++) if (dot(g_frame.frustum[q], float4(p.position, 1)) < -radius) return;
     const uint bucket = SORT_BUCKETS - 1 - uint(saturate(log2(max(z, near) / near) / log2(5000 / near)) * (SORT_BUCKETS - 1)); uint at; cn.InterlockedAdd(AT_LIST, 1, at); cn.InterlockedAdd(AT_HISTOGRAM + bucket * 4, 1); RWStructuredBuffer<uint2> list = ResourceDescriptorHeap[g.list]; list[at] = uint2(idx | 0, bucket | ch.x << 16);

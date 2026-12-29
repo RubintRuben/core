@@ -6,13 +6,13 @@ struct Push { uint depth, output; };
 ConstantBuffer<Push> g : register(b0);
 groupshared float2 s_weight[64]; groupshared float s_invPdf[64]; groupshared uint s_light[64]; // weights by brightness, and by its square root
 
-// For the mode without rays: always the same 8 strongest lamps of a tile, so there is no noise. Weighs every lamp by what it can do at the nearest point of the tile.
+// For lighting = Fast: always the same 8 strongest lamps of a tile, so there is no noise. Weighs every lamp by what it can do at the nearest point of the tile.
 [numthreads(1, 1, 1)] void nearest(uint3 tile : SV_GroupID) {
     Texture2D<float> depthT = ResourceDescriptorHeap[g.depth]; RWStructuredBuffer<uint4> o = ResourceDescriptorHeap[g.output]; const uint2 last = uint2(g_frame.renderW, g_frame.renderH) - 1; float3 lo = 1e9, hi = -1e9; uint i, k;
     for (k = 0; k < 16; k++) { const uint2 px = min(tile.xy * 16 + uint2(k & 3, k >> 2) * 5, last); const float d = depthT[px]; if (d > 0) { const float3 p = worldFromDepth(px, d); lo = min(lo, p); hi = max(hi, p); } }
     float best[LIGHT_TILE_SLOTS]; uint id[LIGHT_TILE_SLOTS]; for (k = 0; k < LIGHT_TILE_SLOTS; k++) { best[k] = 0; id[k] = NO_INDEX; }
     if (hi.x >= lo.x) for (i = 0; i < g_frame.lightCount; i++) {
-        const Light L = loadLight(i); float3 c; float r; lightBounds(L, c, r); const float a = max(length(c - clamp(c, lo - 0.3, hi + 0.3)) - r, 0); if (a > L.range) continue; float w = max3(float3(L.cr, L.cg, L.cb)) / sq(a + r + 0.3); uint n = i;
+        Light L = loadLight(i); if (!asLamp(L)) continue; float3 c; float r; lightBounds(L, c, r); const float a = max(length(c - clamp(c, lo - 0.3, hi + 0.3)) - r, 0); if (a > L.range) continue; float w = max3(float3(L.cr, L.cg, L.cb)) / sq(a + r + 0.3); uint n = i;
         if (w > best[LIGHT_TILE_SLOTS - 1]) for (k = 0; k < LIGHT_TILE_SLOTS; k++) if (w > best[k]) { const float t = best[k]; best[k] = w; w = t; const uint m = id[k]; id[k] = n; n = m; }
     }
     for (k = 0; k < LIGHT_TILE_SLOTS; k++) o[(tile.y * lightTilesX() + tile.x) * LIGHT_TILE_SLOTS + k] = uint4(id[k], 0, asuint(1.0), 0);

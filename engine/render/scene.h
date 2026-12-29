@@ -24,10 +24,10 @@ public:
     bool changed() const { return m_changed; }  // anything visible changed in the last update (resets the reference path tracer)
     bool accelReady() const; u32 accelLeft() const;                    // every requested BLAS is built
     bool pose(Entity e, const ModelData*& m, Pose& out) const; // as last drawn
-    void relight() { m_stale = {0, 0, 0, 1e9f}; m_epoch = m_epoch % 255 + 1; } // all light is different from now on: the light cache learns anew
+    void relight() { m_sinceStale = 0; m_stale = {0, 0, 0, 1e9f}; m_epoch = m_epoch % 255 + 1; } // all light is different from now on: the light cache learns anew
     bool takeRebuilt() { return std::exchange(m_rebuilt, false); } // a scene has just finished loading: nothing that was seen before counts
-    void setRays(bool on); // off: no acceleration structures, for the mode without rays
-    span<const gpu::Light> lights() const { return m_lights; } bool glass() const { return m_glass; } void setGlow(bool on) { if (on != m_glow) m_glow = on, m_lightsDirty = true; } /* glowing meshes are lamps too, but only rays can sample them */ bool panes() const { return m_panes; }
+    void setRays(bool on); // off: no acceleration structures
+    span<const gpu::Light> lights() const { return m_lights; } bool glass() const { return m_glass; } bool panes() const { return m_panes; }
     void trim();                                // forgets moving copies nobody uses; before assets::release
     Landscape& landscape() { return m_landscape; }
     const SceneStats& stats() const { return m_stats; }
@@ -45,7 +45,7 @@ private:
 
     World* m_world = nullptr; bool m_rays = true, m_glass = false, m_panes = false, m_resync = false, m_changed = true, m_tlasDirty = true, m_lightsDirty = true; SceneCamera m_cam; SceneStats m_stats; u32 m_lodCursor = 0, m_worldGeneration = 0; f32 m_deformTime = -1;
     vector<Inst> m_inst; vector<u32> m_head; vector<ModelAsset*> m_entityModel; GpuTable<gpu::Instance> m_gpu{"instances"}; GpuTable<u32> m_tables{"material overrides"}; vector<u32> m_movedLast, m_movedNow; vector<Entity> m_selected;
-    vector<gpu::Light> m_lights; rhi::Buffer m_lightBuf, m_aliasBuf; f32 m_lightPower = 0; bool m_lightsUpload = false; struct Known { float3 p; f32 reach = 0, power = 0, wait = 0, heat = 0; u32 seen = 0, at = 0; }; hash_map<u32, Known> m_known; vector<u32> m_lampKeys; u32 m_lampTick = 0, m_epoch = 1; f32 m_sinceStale = 9, m_bulk = 0, m_knownBulk = 0, m_bulkWait = 0, m_calm = 0; bool m_loading = true, m_rebuilt = false; bool m_lampsWait = false, m_lampsNew = false; float4 m_hold{}, m_stale{}; vector<gpu::Light> m_meshLights; u32 m_emissiveVersion = 0, m_flagsVersion = 0; bool m_meshLightsDirty = true, m_glow = true;
+    vector<gpu::Light> m_lights; rhi::Buffer m_lightBuf, m_aliasBuf; f32 m_lightPower = 0; bool m_lightsUpload = false; struct Known { float3 p, d; f32 reach = 0, power = 0, wait = 0, heat = 0; u32 seen = 0, at = 0; }; hash_map<u32, Known> m_known; vector<u32> m_lampKeys; u32 m_lampTick = 0, m_epoch = 1; f32 m_sinceStale = 9, m_bulk = 0, m_knownBulk = 0, m_bulkWait = 0, m_calm = 0; bool m_loading = true, m_rebuilt = false; bool m_lampsWait = false, m_lampsNew = false; f32 m_lampSpeed = 0; float4 m_moved{}, m_hold{}, m_stale{}; vector<gpu::Light> m_meshLights; u32 m_emissiveVersion = 0, m_flagsVersion = 0; bool m_meshLightsDirty = true, m_glow = true;
     vector<Pending> m_queue; vector<Compacting> m_compact[rhi::kFrames]; rhi::Buffer m_info, m_infoRead[rhi::kFrames];
     rhi::Buffer m_scratch; u64 m_scratchUsed = 0; rhi::Buffer m_tlas, m_tlasDesc; hash_map<u32, Pose> m_poses; vector<float4> m_bones; rhi::Buffer m_boneBuf; vector<u32> m_skinned; Landscape m_landscape; hash_map<u32, vector<vector<PlantPart>>> m_plants; u32 m_extBase = 0; vector<u32> m_slotsDirty;
 };

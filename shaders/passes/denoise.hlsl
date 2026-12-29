@@ -4,6 +4,7 @@
 struct Push { uint inDiffuse, inSpecular, depth, normal, material, motion, prevDepth, prevNormal; uint histDiffuse, histSpecular, outDiffuse, outSpecular, histMoments, outMoments, step, pass, guide, reservoir; };
 ConstantBuffer<Push> g : register(b0);
 #define REUSED 2.0
+#define EXACT 1.04 // averages in 16 bits are off by a percent or two: that is not noise
 float lum(float3 c) { return luminance(c) * g_frame.exposure; }
 // Everything is averaged in linear, exposed light: compressing bright samples first would lose the energy of rare ones
 float3 expose(float3 c) { return clamp(c * g_frame.exposure, 0, 250); } // the squares have to fit into a 16 bit float (65504)
@@ -11,6 +12,14 @@ float3 expose(float3 c) { return clamp(c * g_frame.exposure, 0, 250); } // the s
 // The bicubic value, kept inside the range of the four texels around the point. Without that limit bright spots would grow from frame to frame.
 float3 sharpen(Texture2D<float4> t, float2 p, int2 b, float2 size) {
     const float3 v0 = t[b].rgb, v1 = t[b + int2(1, 0)].rgb, v2 = t[b + int2(0, 1)].rgb, v3 = t[b + int2(1, 1)].rgb; return clamp(finite3(catmullRom(t, p / size, size)), min(min(v0, v1), min(v2, v3)), max(max(v0, v1), max(v2, v3)));
+}
+
+// Where a point that does not move was in the last picture, in pixels. It should show at `cur` now
+float2 was(float3 p, float2 cur, float2 size) { const float4 a = mul(g_frame.prevWorldToClipNoJitter, float4(p, 1)), b = mul(g_frame.worldToClipNoJitter, float4(p, 1)); return a.w <= 0 || b.w <= 0 ? cur : cur + (float2(a.x, -a.y) / a.w - float2(b.x, -b.y) / b.w) * 0.5 * size; }
+// How round a surface is: one over its radius, in metres. Hollow ones are negative
+float curvature(Texture2D<float> dT, Texture2D<float4> nT, int2 px, int2 size, float depth, float3 p, float3 n) {
+    float sum = 0, w = 0; for (int i = 0; i < 4; i++) { const int2 q = px + int2(i < 2 ? (i ? 3 : -3) : 0, i < 2 ? 0 : (i == 2 ? 3 : -3)); if (any(q < 0) || any(q >= size)) continue; const float z = dT[q]; if (z <= 0 || abs(z - depth) > 0.1 * depth) continue; const float3 m = octDecode(nT[q].xy); if (dot(m, n) < 0.3) continue; const float3 e = worldFromDepth(q, z) - p; sum += dot(m - n, e); w += dot(e, e); }
+    return w > 0 ? clamp(sum / w, -20, 200) : 0;
 }
 
 // Here `step` is the longest average in frames: longer where calm pixels only get a path in one of four frames
@@ -26,12 +35,16 @@ float3 sharpen(Texture2D<float4> t, float2 p, int2 b, float2 size) {
     // The camera is shifted by a part of a pixel every frame. Following that shift would resample the history again and again and wash out all detail, so a pixel averages over its area instead.
     // Only at edges, where the pixel showed another surface in the last frame, the same point is looked up where it was then.
     { int2 t = clamp(int2(prevDiff), 0, size - 1); if (abs(pD[t] - expected) > 0.03 * expected + 0.02 || dot(octDecode(pN[t].xy), N) < 0.85) jit = g_frame.prevJitter - float2(g_frame.jitterX, g_frame.jitterY); } prevDiff += jit; prevSpec = prevDiff;
-    float3 m1 = 0, m2 = 0; float2 d1 = 0; float hit = 0, hits = 0; for (int y = -2; y <= 2; y += 2) for (int x = -2; x <= 2; x += 2) { const int2 t = clamp(px + int2(x, y), 0, size - 1); float4 v = iS[t]; float3 c = expose(v.rgb); m1 += c; m2 += c * c; if (v.w > 0) { hit += 1 / v.w; hits++; } const float l = lum(iD[t].rgb); d1 += float2(l, l * l); }
-    m1 /= 9; d1 /= 9; const float3 varS = max(m2 / 9 - m1 * m1, 0), dev = sqrt(varS); const float nearD = max(d1.y - d1.x * d1.x, 0), nearS = luminance(varS); float maxS = 32;
-    if (hits > 0) { // reflections move with the virtual image behind the surface, the less so the rougher it is
-        float3 V = normalize(P - g_frame.cameraPos.xyz), virt = P + V * (hits / hit) * (1 - rough) * (sqrt(1 - rough) + rough); float4 pc = mul(g_frame.prevWorldToClipNoJitter, float4(virt, 1)); if (pc.w > 0) { float2 q = (float2(pc.x, -pc.y) / pc.w * 0.5 + 0.5) * size; float4 cc = mul(g_frame.worldToClipNoJitter, float4(virt, 1)); float2 qc = (float2(cc.x, -cc.y) / cc.w * 0.5 + 0.5) * size; prevSpec = cur + (q - qc) + jit; }
+    float3 m1 = 0, m2 = 0, around = 0; float2 d1 = 0; float hit = 0, hits = 0, same9 = 0; for (int y = -2; y <= 2; y += 2) for (int x = -2; x <= 2; x += 2) { const int2 t = clamp(px + int2(x, y), 0, size - 1); float4 v = iS[t]; float3 c = expose(v.rgb); m1 += c; m2 += c * c; if (v.w > 0) { hit += 1 / v.w; hits++; } if (dot(octDecode(nT[t].xy), N) < 0.8) continue; /* the other wall of a corner has a light of its own */ const float3 e = expose(iD[t].rgb); const float l = luminance(e); around += e; d1 += float2(l, l * l); same9++; }
+    m1 /= 9; d1 /= max(same9, 1); around /= max(same9, 1); const float3 varS = max(m2 / 9 - m1 * m1, 0), dev = sqrt(varS); const float nearD = max(d1.y - d1.x * d1.x, 0), nearS = luminance(varS); float maxS = 32;
+    float turned = 0; if (hits > 0) { // reflections move with the virtual image behind the surface, the less so the rougher it is. In something round the image is close behind the surface, however far away the thing itself is
+        const float3 V = normalize(P - g_frame.cameraPos.xyz); const float round = rough < 0.5 ? curvature(dT, nT, px, size, depth, P, N) : 0, away = hits / hit, image = away / max(1 + 2 * round * away, 0.1); turned = round;
+        const float2 still = was(P, cur, size); const float2 moved = cur + mv[px] - still; /* what the thing itself did, without the camera */ const float2 virt = was(P + V * image * (1 - rough) * (sqrt(1 - rough) + rough), cur, size); prevSpec = virt + jit;
+        if (rough < 0.35) { // a ball that rolls turns its surface but not its reflections, a mirror that is carried does both: whichever place of the last picture looks most like this one is right
+            float best = 1e9; const float2 ways[3] = {virt, virt + moved, cur + mv[px]}; const uint n = dot(moved, moved) > 0.01 ? 3 : 1; for (uint i = 0; i < n && n > 1; i++) { const float2 q = ways[i] + jit; if (any(q < 1) || any(q > float2(size) - 1)) continue; const float3 e = abs(hS.SampleLevel(s_clamp, q / size, 0).rgb * toNow - m1); const float w = max3(e) * (i == 0 ? 0.95 : 1); if (w < best) { best = w; prevSpec = q; } }
+        }
     }
-    { float a = rough * rough + 0.01, turn = length(cross(normalize(P - g_frame.cameraPos.xyz), normalize(P - g_frame.prevCameraPos.xyz))); maxS = clamp(4 + a / max(turn, 1e-5), 4, lerp(16, rough > 0.4 ? g.step : 32, rough)); } // a highlight outlives its history when the view direction turns by more than the lobe
+    { float a = rough * rough + 0.01, turn = length(cross(normalize(P - g_frame.cameraPos.xyz), normalize(P - g_frame.prevCameraPos.xyz))); maxS = clamp(4 + a / max(turn * (1 + 2 * abs(turned) * depth * 0.25), 1e-5), 4, lerp(rough < 0.1 ? 8 : 16, rough > 0.4 ? g.step : 32, rough)); } // a highlight outlives its history when the view direction turns by more than the lobe
     { const float moved = 1 - dot(octDecode(pN[clamp(int2(prevDiff), 0, size - 1)].xy), N); maxS = lerp(maxS, 1.5, saturate(moved * 500) * saturate(2 - rough * 10) * saturate(mT[px].y * 3)); } // running water: the waves of the last frames are not the waves of now
     float4 accD = 0, accS = 0, accM = 0, nearbyD = 0, nearbyS = 0, nearbyM = 0; float wD = 0, wS = 0, vD = 0, vS = 0;
     if (g_frame.historyValid) for (int k = 0; k < 2; k++) {
@@ -44,9 +57,10 @@ float3 sharpen(Texture2D<float4> t, float2 p, int2 b, float2 size) {
     // Edges and gaps thinner than a pixel come and go with the shift of the camera. Without a history of their own they take over the light next to them for a few frames: a single ray would show as a coloured dot
     if (wD <= 0.05 && vD > 0.05) { accD = nearbyD; accM.xz = float2(nearbyM.x, min(nearbyM.z, 5 * vD)); wD = vD; d.rgb *= min(1, (4 * luminance(accD.rgb) / wD * toNow + 0.02) / max(luminance(d.rgb), 1e-6)); } if (wS <= 0.05 && vS > 0.05 && rough > 0.35) { accS = nearbyS; accM.yw = float2(nearbyM.y, min(nearbyM.w, 5 * vS)); wS = vS; s.rgb *= min(1, (4 * luminance(accS.rgb) / wS * toNow + 0.02) / max(luminance(s.rgb), 1e-6)); }
     float nD = wD > 0.05 ? min(accM.z / wD + 1, g.step) : 1, nS = wS > 0.05 ? min(accM.w / wS + 1, maxS) : 1;
-    accD.rgb *= toNow; accS.rgb *= toNow; accM.xy *= toNow * toNow; float3 hdr = wD > 0.05 ? accD.rgb / wD : d.rgb, hsr = wS > 0.05 ? accS.rgb / wS : s.rgb; const float3 room = dev * lerp(1.5, 3, rough) + (wS > 0.05 ? sqrt(max(accM.y / wS - sq(luminance(hsr)), 0)) : 0); hsr = clamp(hsr, m1 - room, m1 + room); // keeps reflections of moving things crisp. Light that only shows up in a few frames needs room, or it would get lost
-    { // the same for diffuse light: when a lamp goes out, its light must not linger
-        const float l = luminance(hdr), spread = 4 * sqrt(nearD) + (wD > 0.05 ? 2 * sqrt(max(accM.x / wD - l * l, 0)) : 0) + 0.1 * d1.x, hi = d1.x + spread, lo = d1.x - spread; if (l > hi) { hdr *= hi / l; nD = min(nD, 8); } else if (l < lo) nD = min(nD, 4);
+    accD.rgb *= toNow; accS.rgb *= toNow; accM.xy *= toNow * toNow; float3 hdr = wD > 0.05 ? accD.rgb / wD : d.rgb, hsr = wS > 0.05 ? accS.rgb / wS : s.rgb; const float knownS = wS > 0.05 ? max(accM.y / wS - EXACT * sq(luminance(hsr)), 0) : 0; const float3 room = dev * lerp(1, 3, saturate(rough * 2)) + sqrt(knownS) * saturate(rough * 4 - 0.4), kept = clamp(hsr, m1 - room, m1 + room); { const float t = saturate(max3(abs(kept - hsr)) / max(max3(abs(m1 - hsr)), 1e-6)); hsr = kept; if (t > 0) { accM.y = wS * (sq(luminance(hsr)) + lerp(knownS, min(knownS, nearS), t)); if (rough > 0.35) nS = lerp(nS, min(nS, 4), t); } } // keeps reflections of moving things crisp. Light that only shows up in a few frames needs room, or it would get lost
+    { // the same for diffuse light: when a lamp goes out or moves on, its light must not linger. What was known about how much it varies goes with it: otherwise the change itself would count as noise, and the rest of the old light would stay for seconds
+        const float l = luminance(hdr), known = wD > 0.05 ? max(accM.x / wD - EXACT * l * l, 0) : 0, spread = 1.5 * sqrt(nearD) + sqrt(known) + 0.1 * d1.x, off = abs(l - d1.x);
+        if (off > spread) { const float t = 1 - spread / off; hdr = lerp(hdr, around, t); nD = lerp(nD, min(nD, 4), t); accM.x = wD * (sq(luminance(hdr)) + lerp(known, min(known, nearD), t)); }
     }
     float3 rd = lerp(hdr, d.rgb, 1 / nD), rs = lerp(hsr, s.rgb, 1 / nS); float ld = luminance(d.rgb), ls = luminance(s.rgb); float m2d = lerp(wD > 0.05 ? accM.x / wD : ld * ld, ld * ld, 1 / nD), m2s = lerp(wS > 0.05 ? accM.y / wS : ls * ls, ls * ls, 1 / nS);
     float vd = max(m2d - sq(luminance(rd)), 0), vs = max(m2s - sq(luminance(rs)), 0); vd = max(vd, nearD * saturate(1.5 - nD / 16)); vs = max(vs, nearS * saturate(1.5 - nS / 16)); // a few samples say little about the variance: the neighbours tell more

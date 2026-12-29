@@ -3,10 +3,10 @@
 
 namespace core {
 using rhi::Cmd; static constexpr auto SRV = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE; static constexpr auto UAV = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-static rhi::Pipeline *s_simulate, *s_simulateFast, *s_prefix, *s_scatter, *s_draw;
+static rhi::Pipeline *s_simulate, *s_prefix, *s_scatter, *s_draw;
 struct ParticlePush { u32 emitters, particles, chunks, list, counters, sorted, depth, alive; };
 void Particles::registerPipelines() {
-    s_simulate = rhi::computePipeline("passes/particles.hlsl", "simulate"); s_simulateFast = rhi::computePipeline("passes/particles.hlsl", "simulate", {"FAST"}); s_prefix = rhi::computePipeline("passes/particles.hlsl", "prefix"); s_scatter = rhi::computePipeline("passes/particles.hlsl", "scatter");
+    s_simulate = rhi::computePipeline("passes/particles.hlsl", "simulate"); s_prefix = rhi::computePipeline("passes/particles.hlsl", "prefix"); s_scatter = rhi::computePipeline("passes/particles.hlsl", "scatter");
     rhi::MeshPipelineDesc d; d.file = "passes/particles.hlsl"; d.ps = "psMain"; d.rtv = {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R8_UNORM}; d.dsv = DXGI_FORMAT_D32_FLOAT; d.cull = D3D12_CULL_MODE_NONE; d.depthWrite = false; d.blend = true; s_draw = rhi::graphicsPipeline(d);
 }
 Particles::Particles() { m_ranges.release(0, kMax); }
@@ -35,13 +35,13 @@ void Particles::update(World& w, f32 dt) {
     for (size_t i = 0; i < m_states.size();) { State& s = m_states[i]; if (s.entity && !s.seen) { s.entity = 0; s.orphan = s.gpu.lifeSpeed.y; } if (!s.entity) { s.gpu.spawnCount = 0; s.gpu.flags &= ~EMIT_FOLLOW; s.orphan -= dt; if (s.orphan <= 0 || !s.capacity) { m_ranges.release(s.first, s.capacity); m_states[i] = m_states.back(); m_states.pop_back(); continue; } }
         if (s.capacity && m_gpu.size() < kEmitters) pushGpu(s, s.entity ? s.gpu.prevPosition.w : dt); i++; }
 }
-void Particles::simulate(Cmd& c, bool fast) {
+void Particles::simulate(Cmd& c) {
     if (!active()) return; if (!b_particles) {
         b_particles = rhi::createBuffer({.size = u64(kMax) * sizeof(gpu::Particle), .uav = true, .stride = sizeof(gpu::Particle), .name = "particles"}); b_list = rhi::createBuffer({.size = u64(kMax) * 8, .uav = true, .stride = 8, .name = "visible particles"}); b_sorted = rhi::createBuffer({.size = u64(kMax) * 8, .uav = true, .stride = 8, .name = "sorted particles"});
         b_counters = rhi::createBuffer({.size = 64 + 16384 * 4, .uav = true, .name = "particle counters"}); b_emitters = rhi::createBuffer({.size = kEmitters * sizeof(gpu::Emitter), .stride = sizeof(gpu::Emitter), .name = "particle emitters"}); b_chunks = rhi::createBuffer({.size = kMax / 64 * 8, .stride = 8, .name = "particle chunks"}); for (auto& b : b_read) b = rhi::createBuffer({.size = 16, .memory = rhi::Memory::Readback, .noViews = true, .name = "particle readback"});
     }
     c.upload(b_emitters, 0, m_gpu.data(), m_gpu.size() * sizeof(gpu::Emitter)); c.upload(b_chunks, 0, m_chunks.data(), m_chunks.size() * 8); c.transition(b_emitters, SRV); c.transition(b_chunks, SRV); c.clear(b_counters); for (auto* b : {&b_particles, &b_list, &b_sorted, &b_counters}) c.transition(*b, UAV); c.uav(b_counters.res.Get());
-    ParticlePush p{b_emitters.srv, b_particles.uav, b_chunks.srv, b_list.uav, b_counters.uav, b_sorted.uav, 0, 0}; c.compute(fast ? s_simulateFast : s_simulate, p, u32(m_chunks.size()), 1); for (auto* b : {&b_particles, &b_list, &b_counters}) c.uav(b->res.Get()); c.compute(s_prefix, p, 1, 1); c.uav(b_counters.res.Get());
+    ParticlePush p{b_emitters.srv, b_particles.uav, b_chunks.srv, b_list.uav, b_counters.uav, b_sorted.uav, 0, 0}; c.compute(s_simulate, p, u32(m_chunks.size()), 1); for (auto* b : {&b_particles, &b_list, &b_counters}) c.uav(b->res.Get()); c.compute(s_prefix, p, 1, 1); c.uav(b_counters.res.Get());
     c.compute(s_scatter, p, (min(u32(m_chunks.size()) * 64, kMax) + 63) / 64, 1); const u32 slot = rhi::frameSlot(); c.transition(b_counters, D3D12_RESOURCE_STATE_COPY_SOURCE); c.flush(); c.list->CopyBufferRegion(b_read[slot].res.Get(), 0, b_counters.res.Get(), 48, 4); m_readValid[slot] = true;
 }
 void Particles::draw(Cmd& c, rhi::Texture& color, rhi::Texture& mask, rhi::Texture& depth, rhi::Texture& viewDepth) {

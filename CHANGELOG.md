@@ -1,5 +1,16 @@
 # Changes
 
+## 0.6.0
+
+- No more patches of light that appear in shadows and slowly fade: bounced light stands still when nothing changes, with ray tracing and without it
+- Light follows what happens: a room gets dark when its door closes, and nothing stays on the wall behind a torch, a moved lamp or a rolling ball
+- Reflections on metal keep up with the camera and are free of noise
+- Without ray tracing rooms are now lit by the same bounced light as with it
+- Sound of rooms is new: rays find out how a corridor, a hall or a forest answers, and every sound rings accordingly, also the player's own shots and steps (audio().playHere)
+- What a surface soaks up is guessed from the name of its material; Collider.absorb and AudioSource.echo set it exactly
+- Traced sound works when the camera is inside the player's own body
+- Echoes follow the volume of their bus
+
 ## 0.5.0
 
 - Shadows of the sun are exact: every blade of grass, leaf and stone throws its own, sharp where it touches the ground and softer further away. Nothing slides or trails behind while you walk, with ray tracing and without it

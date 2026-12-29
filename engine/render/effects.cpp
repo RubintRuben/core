@@ -3,9 +3,9 @@
 
 namespace core {
 using rhi::Cmd; using rhi::GpuScope; static constexpr auto SRV = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE; static constexpr auto UAV = D3D12_RESOURCE_STATE_UNORDERED_ACCESS; static constexpr auto F16 = DXGI_FORMAT_R16G16B16A16_FLOAT;
-static rhi::Pipeline *s_decals, *s_inject, *s_injectFast, *s_integrate, *s_focus, *s_dofPrepare, *s_dofTiles, *s_dofGather, *s_dofBlend, *s_blurTiles, *s_blurSpread, *s_blur; static u32 groups(u32 n, u32 g = 8) { return (n + g - 1) / g; }
+static rhi::Pipeline *s_decals, *s_inject, *s_integrate, *s_focus, *s_dofPrepare, *s_dofTiles, *s_dofGather, *s_dofBlend, *s_blurTiles, *s_blurSpread, *s_blur; static u32 groups(u32 n, u32 g = 8) { return (n + g - 1) / g; }
 void Effects::registerPipelines() {
-    auto p = [](const char* f, const char* e) { return rhi::computePipeline(f, e); }; s_decals = p("passes/decals.hlsl", "main"); s_inject = p("passes/fog.hlsl", "inject"); s_integrate = p("passes/fog.hlsl", "integrate"); s_injectFast = rhi::computePipeline("passes/fog.hlsl", "inject", {"FAST"}); const char* c = "passes/camera.hlsl"; s_focus = p(c, "focus"); s_dofPrepare = p(c, "dofPrepare"); s_dofTiles = p(c, "dofTiles"); s_dofGather = p(c, "dofGather"); s_dofBlend = p(c, "dofBlend"); s_blurTiles = p(c, "blurTiles"); s_blurSpread = p(c, "blurSpread"); s_blur = p(c, "blur");
+    auto p = [](const char* f, const char* e) { return rhi::computePipeline(f, e); }; s_decals = p("passes/decals.hlsl", "main"); s_inject = p("passes/fog.hlsl", "inject"); s_integrate = p("passes/fog.hlsl", "integrate"); const char* c = "passes/camera.hlsl"; s_focus = p(c, "focus"); s_dofPrepare = p(c, "dofPrepare"); s_dofTiles = p(c, "dofTiles"); s_dofGather = p(c, "dofGather"); s_dofBlend = p(c, "dofBlend"); s_blurTiles = p(c, "blurTiles"); s_blurSpread = p(c, "blurSpread"); s_blur = p(c, "blur");
 }
 Effects::~Effects() { for (auto* b : {&b_decals, &b_tiles, &b_boxes, &b_focus}) rhi::destroy(*b); for (auto* t : {&t_scatter[0], &t_scatter[1], &t_fog, &t_half, &t_blurred, &t_cocTiles, &t_post[0], &t_post[1], &t_tiles[0], &t_tiles[1]}) rhi::destroy(*t); }
 static u32 readyTexture(const AssetRef& r, TextureUsage u, bool& waiting) { if (r.path.empty()) return NO_INDEX; auto* t = assets::texture(r.path, u); if (t->state == AssetState::Loading) waiting = true; return t->state == AssetState::Ready ? t->tex.srv : NO_INDEX; }
@@ -24,9 +24,9 @@ void Effects::gather(World& w, const float3& eye, gpu::FrameConstants& f, const 
 void Effects::decals(Cmd& c) {
     if (m_decals.empty()) return; GpuScope t(c, "Decals"); c.upload(b_decals, 0, m_decals.data(), m_decals.size() * sizeof(gpu::Decal)); c.transition(b_decals, SRV); c.transition(b_tiles, UAV); struct { u32 output, x, y; } p{b_tiles.uav, m_tilesX, m_tilesY}; c.compute(s_decals, p, groups(m_tilesX), groups(m_tilesY)); c.transition(b_tiles, SRV);
 }
-void Effects::fog(Cmd& c, rhi::Texture& viewDepth, u32 young, bool fast) {
+void Effects::fog(Cmd& c, rhi::Texture& viewDepth, u32 young) {
     if (!m_fog) { m_fogWas = false; return; } GpuScope t(c, "Volumetric fog"); if (!m_boxes.empty()) c.upload(b_boxes, 0, m_boxes.data(), m_boxes.size() * sizeof(gpu::FogBox)); c.transition(b_boxes, SRV); m_ping ^= 1; auto &now = t_scatter[m_ping], &old = t_scatter[m_ping ^ 1]; c.transition(now, UAV); c.transition(old, SRV); c.transition(viewDepth, SRV);
-    struct { u32 scatter, history, result, w, h, d, depth, young; } p{now.uav[0], old.srv, t_fog.uav[0], kFogW, kFogH, kFogD, viewDepth.srv, m_fogWas ? young : 0u}; m_fogWas = true; c.compute(fast ? s_injectFast : s_inject, p, groups(kFogW, 4), groups(kFogH, 4), groups(kFogD, 4)); c.transition(now, SRV); c.transition(t_fog, UAV); p.scatter = now.srv; c.compute(s_integrate, p, groups(kFogW), groups(kFogH)); c.transition(t_fog, SRV);
+    struct { u32 scatter, history, result, w, h, d, depth, young; } p{now.uav[0], old.srv, t_fog.uav[0], kFogW, kFogH, kFogD, viewDepth.srv, m_fogWas ? young : 0u}; m_fogWas = true; c.compute(s_inject, p, groups(kFogW, 4), groups(kFogH, 4), groups(kFogD, 4)); c.transition(now, SRV); c.transition(t_fog, UAV); p.scatter = now.srv; c.compute(s_integrate, p, groups(kFogW), groups(kFogH)); c.transition(t_fog, SRV);
 }
 rhi::Texture* Effects::camera(Cmd& c, rhi::Texture& src, rhi::Texture& motion, rhi::Texture& viewDepth, const PostProcess& q, f32 fov, f32 dt, bool reset) {
     const bool dof = q.aperture > 0, blur = q.motionBlur > 0 && dt > 0 && !reset; if (!dof && !blur) return &src; const u32 w = src.width, h = src.height, rw = motion.width, rh = motion.height; rhi::Texture* in = &src; u32 k = 0; struct { u32 a, b, c, d; f32 p0[4], p1[4]; u32 size[2], q[2]; } p{};

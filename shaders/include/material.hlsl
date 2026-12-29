@@ -4,6 +4,7 @@
 #include "include/common.hlsl"
 
 #define SURF_LIGHT 0x80000000u // emission of this hit is also sampled as a light
+#define SURF_BULB 0x40000000u  // with lighting = Fast as well
 #define SURF_LOOSE 0x8000u     // a leaf or a blade, see Geometry.loose
 struct Surface {
     float3 position, normal, geoNormal; // normals face the viewer
@@ -84,6 +85,6 @@ Surface surfaceFromHit(uint instanceId, uint geometryIndex, uint prim, float2 ba
     i.objectPosition = loadPosition(g, idx.x) * w.x + loadPosition(g, idx.y) * w.y + loadPosition(g, idx.z) * w.z; i.pixelSize = coneWidth / max(abs(dot(geoN, rayDir)), 0.1); i.uvSize = exp2(f.lod - m.lodOffset);
 #endif
     Surface s = evalSurface(m, p0 * w.x + p1 * w.y + p2 * w.z, geoN, n, float4(mulVector(inst.world, safeNormalize(t)), (a0.tangent & 1) ? -1.0 : 1.0), materialUv(m, uv), f, -rayDir, i);
-    if ((inst.flags & INST_LIGHT) && max3(s.emissive) > 0) s.flags |= SURF_LIGHT; if (g.loose) s.flags |= SURF_LOOSE; return s;
+    if ((inst.flags & INST_LIGHT) && max3(s.emissive) > 0) s.flags |= inst.flags & INST_BULB ? SURF_LIGHT | SURF_BULB : SURF_LIGHT; if (g.loose) s.flags |= SURF_LOOSE; return s;
 }
 #endif

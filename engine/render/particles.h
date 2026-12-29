@@ -10,7 +10,7 @@ public:
     static void registerPipelines(); Particles(); ~Particles();
     void clear(); // forgets everything, bursts start again
     void update(World& w, f32 dt); bool active() const { return !m_gpu.empty(); } u32 alive() const { return m_alive; }
-    void simulate(rhi::Cmd& c, bool fast); // needs the frame constants, the TLAS and the radiance cache in UAV state
+    void simulate(rhi::Cmd& c); // needs the frame constants, the TLAS and the radiance cache in UAV state
     void draw(rhi::Cmd& c, rhi::Texture& color, rhi::Texture& mask, rhi::Texture& depth, rhi::Texture& viewDepth);
 private:
     struct State { u32 entity = 0, first = 0, capacity = 0, cursor = 0; f32 carry = 0, age = 0, recent = 0, orphan = 0; bool fresh = true, seen = false, started = false; float3 position; gpu::Emitter gpu{}; };

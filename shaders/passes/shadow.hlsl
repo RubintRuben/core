@@ -16,7 +16,7 @@ Mesh shadowMesh(Instance i) { Mesh m = loadMesh(i.mesh); if (m.shadowMesh != NO_
 [numthreads(64, 1, 1)] void instances(uint id : SV_DispatchThreadID) {
     if (id >= g_frame.instanceCount) return; const Instance inst = loadInstance(id); if (!(inst.flags & INST_VISIBLE) || !(inst.rayMask & (RAYMASK_SHADOW | RAYMASK_FINE))) return; const bool fine = !(inst.rayMask & RAYMASK_SHADOW); /* grass: only close to the camera and next to lamps */ const Mesh m = shadowMesh(inst); const float3 c = mulPoint(inst.world, m.sphere.xyz); const float r = m.sphere.w * inst.maxScale;
     RWByteAddressBuffer counters = ResourceDescriptorHeap[g.counters]; RWStructuredBuffer<uint2> chunks = ResourceDescriptorHeap[g.chunks]; const uint n = (m.meshletCount + MESHLET_CHUNK - 1) / MESHLET_CHUNK;
-    for (uint k = 0; k < g.views; k++) if ((!fine || viewId(k) < 2 || (viewId(k) >= 6 && viewId(k) != 30)) && inside(viewOf(k), c, r)) { uint at; counters.InterlockedAdd(0, n, at); for (uint i = 0; i < n && at + i < MAX_CHUNKS; i++) chunks[at + i] = uint2(id, i * MESHLET_CHUNK | k << 24); }
+    for (uint k = 0; k < g.views; k++) if ((!fine || viewId(k) < 2 || viewId(k) >= 6) && inside(viewOf(k), c, r)) { uint at; counters.InterlockedAdd(0, n, at); for (uint i = 0; i < n && at + i < MAX_CHUNKS; i++) chunks[at + i] = uint2(id, i * MESHLET_CHUNK | k << 24); }
 }
 [numthreads(1, 1, 1)] void prepare() { RWByteAddressBuffer c = ResourceDescriptorHeap[g.counters], a = ResourceDescriptorHeap[g.args]; a.Store(0, min(min(c.Load(0), MAX_CHUNKS), 65535)); }
 [numthreads(64, 1, 1)] void meshlets(uint i : SV_GroupIndex, uint3 gid : SV_GroupID) {

@@ -11,7 +11,7 @@ namespace core::rhi {
 using Microsoft::WRL::ComPtr;
 inline constexpr u32 kFrames = 2;            // frames in flight
 inline constexpr u32 kInvalid = 0xFFFFFFFFu; // invalid descriptor index
-inline constexpr u32 kPushDwords = 32;
+inline constexpr u32 kPushDwords = 36;
 
 struct DeviceCaps {
     string adapter; u64 vram = 0; bool nvidia = false, amd = false; bool raytracing = false; bool meshShaders = false; f32 rtTier = 0; bool enhancedReady = false;

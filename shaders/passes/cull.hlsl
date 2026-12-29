@@ -8,7 +8,7 @@ ConstantBuffer<Push> g : register(b0);
 #define C_OCCLUDED 12
 #define C_FIRST 16   // first visible index per draw: p1 opaque, p1 masked, p2 opaque, p2 masked, glass
 #define C_COUNT 64   // meshlet count per draw
-#define C_GLASS 96   // without rays water and glass are drawn over the finished picture
+#define C_GLASS 96   // with lighting = Fast water and glass are drawn over the finished picture
 
 bool frustumVisible(float3 c, float r) { bool v = true; for (int i = 0; i < 4; i++) v = v && dot(g_frame.frustum[i], float4(c, 1)) > -r; return v; }
 

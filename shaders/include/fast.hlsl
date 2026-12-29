@@ -1,4 +1,4 @@
-// Light of the sky and light from the picture itself, for the mode without rays.
+// Light of the sky and light from the picture itself, for water, glass and rain.
 #ifndef CORE_FAST_HLSL
 #define CORE_FAST_HLSL
 #include "include/sky.hlsl"
@@ -17,9 +17,5 @@ bool screenRay(Texture2D<float> depth, float3 p, float3 d, float dither, uint st
         if (z > 0 && q.w > z + 0.01 && q.w < z + thick) { float lo = a, hi = b; for (uint j = 0; j < 4; j++) { const float m = (lo + hi) * 0.5; const float4 r = mul(g_frame.worldToClipNoJitter, float4(p + d * m, 1)); const float2 k = float2(r.x / r.w * 0.5 + 0.5, 0.5 - r.y / r.w * 0.5); const float y = depth[uint2(k * size)]; if (y > 0 && r.w > y + 0.01) { hi = m; uv = k; } else lo = m; } if (all(uv == 0)) uv = t; return true; }
         a = b;
     } return false;
-}
-float3 farReflection(float3 p, float3 n, float3 d, float rough, float turn, float3 solid) { // what the picture does not show: the sky, unless something is in the way. solid: light of what hides it
-    { float3 seen; float hit; if (glowOnTheWay(p, n, d, 0, turn, seen, hit)) solid = seen; } float open = openness(p, n, d, turn); if (g_frame.shadowMap != NO_INDEX && d.y < 0.9 && open > 0) for (uint i = 0; i < 6; i++) { const float t = 30 * sq((i + 0.3 + 0.7 * turn) / 6); const float3 q = p + d * t; if (max(topHeight(SHADOW_TOP, q.xz), topHeight(SHADOW_LEAVES, q.xz) - 0.4) > q.y + 0.1 + 0.02 * t) { open = 0; break; } }
-    return lerp(solid, skyRadiance(d, rough * 5), open);
 }
 #endif
