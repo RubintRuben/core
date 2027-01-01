@@ -9,6 +9,8 @@
 #define RAY_CANDIDATE_LIMIT 256
 bool validRay(float3 o, float3 d) { return isFinite3(o) && isFinite3(d) && max3(abs(o)) < 1e7 && abs(dot(d, d) - 1) < 0.1; } // a NaN or endless ray can hang the hardware traversal
 struct Hit { float t; uint instance, geometry, prim; float2 bary; bool valid; };
+// Shadow rays of the picture itself do not throw dice at a pane that is half there: they go on and remember how much of the light is left. A pattern of dots on the ground would crawl with every step
+static bool g_veiled = false; static float g_veil = 1;
 bool candidateIsSolid(uint instanceId, uint geometryIndex, uint prim, float2 bary, float rnd, bool shadow, float3 position) {
     Instance inst = loadInstance(instanceId); Geometry g = loadGeometry(loadMesh(inst.mesh).rayGeometryOffset + geometryIndex); const uint mi = materialIndex(inst, g); Material m = loadMaterial(mi);
     if ((m.flags & MAT_TRANSMISSIVE) && shadow) return false;
@@ -22,10 +24,11 @@ bool candidateIsSolid(uint instanceId, uint geometryIndex, uint prim, float2 bar
         if (m.flags & MAT_CUSTOM_ALPHA) { SurfaceInput s = (SurfaceInput)0; s.uv = uv; s.position = position; s.time = g_frame.prevCameraPos.w; s.uvSize = 1.0 / 512; s.pixelSize = 0.01; s.material = mi; s.entity = inst.entity; a = customAlpha(customId(m.flags), a, s); }
 #endif
     }
+    if (shadow && g_veiled && !(m.flags & MAT_ALPHA_MASK)) { g_veil *= 1 - saturate(a); return g_veil < 0.01; }
     return a >= ((m.flags & MAT_ALPHA_MASK) ? m.alphaCutoff : max(rnd, 1e-3));
 }
 bool traceShadow(float3 origin, float3 dir, float tMax, float rnd, uint mask = RAYMASK_SHADOW) { // true = blocked
-    if (!validRay(origin, dir)) return true;
+    g_veil = 1; if (!validRay(origin, dir)) return true;
     RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[g_frame.tlas];
     RayDesc r; r.Origin = origin; r.Direction = dir; r.TMin = 0; r.TMax = tMax;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q; q.TraceRayInline(tlas, RAY_FLAG_NONE, mask, r);

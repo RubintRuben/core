@@ -48,6 +48,14 @@ float3 toWorld(float3 v, float3 n) { float3 t, b; basis(n, t, b); return t * v.x
 float2 pixelUv(uint2 px) { return (float2(px) + 0.5 - float2(g_frame.jitterX, g_frame.jitterY)) * float2(g_frame.invRenderW, g_frame.invRenderH); }
 float3 primaryRay(float2 uv) { return g_frame.rayCorner.xyz + uv.x * g_frame.rayDx.xyz + uv.y * g_frame.rayDy.xyz; } // length = 1 / cos, i.e. view depth 1
 float3 worldFromDepth(uint2 px, float viewDepth) { return g_frame.cameraPos.xyz + primaryRay(pixelUv(px)) * viewDepth; }
+// Where the surface in this pixel, now at p, was in the world one picture ago. Everything that looks for the memory of a surface has to ask this: a weapon in the hand, a door or a ball take their light with them
+float3 lastPlace(uint2 px, float3 p) { Texture2D<float4> t = ResourceDescriptorHeap[g_frame.shifted]; return p + t[px].xyz; }
+bool isLive(uint2 px) { Texture2D<float4> t = ResourceDescriptorHeap[g_frame.shifted]; return t[px].w > 0.1; }
+bool isHeld(uint2 px) { Texture2D<float4> t = ResourceDescriptorHeap[g_frame.shifted]; return t[px].w > 0.5; }
+// How much of its reflection a pixel follows itself, the rest is what the probes saw. One ray per pixel is grain where nothing stands still long enough to be averaged: a weapon in the hand gives up earlier
+#define OWN_MIRROR 0.45
+float ownMirror(uint2 px, float roughness) { const float from = isHeld(px) ? 0.15 : OWN_MIRROR - 0.1; return 1 - smoothstep(from, from + 0.1, roughness); }
+float lastDepth(uint2 px, float3 p) { return -mul(g_frame.prevView, float4(lastPlace(px, p), 1)).z; }
 
 // ---- random numbers: per pixel hash + golden ratio progression over frames (white in space, low discrepancy in time) ------------
 uint pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }

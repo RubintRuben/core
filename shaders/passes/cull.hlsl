@@ -68,7 +68,7 @@ void processMeshlet(uint instanceId, uint meshletId, bool first) {
             if (!occlusionVisible(pc, r, g_frame.prevView, g_frame.prevWorldToClip)) { RWByteAddressBuffer cn = ResourceDescriptorHeap[g.counters]; RWStructuredBuffer<uint2> o = ResourceDescriptorHeap[g.occluded]; uint at; cn.InterlockedAdd(C_OCCLUDED, 1, at); if (at < MAX_VISIBLE_MESHLETS) o[at] = uint2(instanceId, meshletId); return; }
         }
     } else if (!occlusionVisible(c, r, g_frame.view, g_frame.worldToClip)) return;
-    emit(instanceId, meshletId, masked, (mat.flags & MAT_TRANSMISSIVE) && ((g_frame.flags & FRAME_FLAG_FAST) || ((g_frame.flags & FRAME_FLAG_PANES) && (inst.flags & INST_PANE))));
+    emit(instanceId, meshletId, masked, ((mat.flags & (MAT_TRANSMISSIVE | MAT_VEIL)) && (g_frame.flags & FRAME_FLAG_FAST)) || ((g_frame.flags & FRAME_FLAG_PANES) && ((mat.flags & MAT_VEIL) || ((mat.flags & MAT_TRANSMISSIVE) && (inst.flags & INST_PANE)))));
 }
 [numthreads(64, 1, 1)] void meshlets(uint i : SV_GroupIndex, uint3 gid : SV_GroupID) { RWStructuredBuffer<uint2> chunks = ResourceDescriptorHeap[g.chunks]; uint2 c = chunks[gid.x]; processMeshlet(c.x, c.y + i, true); }
 [numthreads(64, 1, 1)] void meshletsLate(uint id : SV_DispatchThreadID) { RWByteAddressBuffer cn = ResourceDescriptorHeap[g.counters]; if (id >= min(cn.Load(C_OCCLUDED), MAX_VISIBLE_MESHLETS)) return; RWStructuredBuffer<uint2> o = ResourceDescriptorHeap[g.occluded]; processMeshlet(o[id].x, o[id].y, false); }

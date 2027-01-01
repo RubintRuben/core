@@ -50,5 +50,14 @@ public:
 private:
     const u8* m_data = nullptr; size_t m_size = 0; void *m_file = nullptr, *m_map = nullptr;
 };
+// Windows tells when a file in these folders was written, made, renamed or deleted. Asking for the time of every file instead takes 20 ms in a big project: a jerk of the picture, twice a second
+class CORE_API Watcher : NoCopy {
+public:
+    ~Watcher() { watch({}); }
+    void watch(const vector<string>& dirs); // these from now on, with everything in them except .core and .git
+    bool changed();                         // since the last question; also true when a folder cannot be watched
+private:
+    struct Impl; Impl* m = nullptr; vector<string> m_dirs;
+};
 CORE_API i32 runProcess(const string& commandLine, string* output = nullptr, const string& cwd = {}, u32 timeoutMs = 0); // returns the exit code, -1 on failure
 } // namespace core::fs

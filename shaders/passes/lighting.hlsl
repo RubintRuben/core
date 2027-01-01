@@ -1,68 +1,17 @@
-// Ray traced lighting (the sun has passes of its own, see sun.hlsl): ReSTIR direct light sampling and one traced bounce that ends in the radiance cache.
+// Ray traced reflections and, with rays = Full or Half, bounced light: paths that end in the radiance cache. The sun and the lamps have passes of their own, see sun.hlsl and lamps.hlsl.
 // Every kind of ray is traced from exactly one place in the code. Calling the tracing functions from several places inlines a copy for each
 // call; that made a shader seven times the size of the reference path tracer, and it hung the GPU (see include/rt.hlsl).
 // Output is demodulated: diffuse excludes the albedo, specular excludes the specular albedo. w = hit distance.
 #include "include/light.hlsl"
 #include "include/path.hlsl"
-struct Push { uint albedo, normal, material, depth, motion, outDiffuse, outSpecular, reservoir; uint prevReservoir, prevDepth, prevNormal, spatialReuse, lightTiles, rays, halfD, halfS; uint moments, list, args, pad; };
+struct Push { uint albedo, normal, material, depth, motion, outDiffuse, outSpecular, rays; uint halfD, halfS, list, args; };
 // rays: 0 = a path for every pixel, 1 = for every other one, like a chess board that swaps its colours every frame, 2 = the same where the picture is new or shiny, and for one of four where the average of the last frames is already good
 ConstantBuffer<Push> g : register(b0);
-
-struct Reservoir { uint light, prim; float2 u; float W, M; }; // prim < 2^24
-Reservoir unpackReservoir(uint4 v) { Reservoir r; r.light = v.x; r.u = float2(v.y & 0xFFFF, v.y >> 16) / 65535.0; r.W = asfloat(v.z); r.M = float(v.w >> 24) / 4; r.prim = v.w & 0xFFFFFF; return r; }
-uint4 packReservoir(Reservoir r) { uint2 q = uint2(round(saturate(r.u) * 65535)); return uint4(r.light, q.x | (q.y << 16), asuint(r.W), (min(uint(r.M * 4), 255u) << 24) | r.prim); }
-float targetFunction(Surface s, float3 v, Light L, uint prim, float2 u, out LightSample ls, out BrdfEval b) {
-    ls = sampleLight(L, prim, s.position, u); b = evalBrdf(s, v, ls.dir, L.type == LIGHT_MESH); return luminance((b.diffuse * s.diffuseAlbedo() + b.specular) * ls.irradiance);
-}
-// ReSTIR: a few candidates are drawn, one survives and is tested for visibility, then it competes with what this pixel and a neighbour found in the
-// last frames. The test comes before the reuse: a bright light that is hidden here would otherwise push out all the others.
-struct Survivor { Reservoir r; float wSum, target; LightSample ls; BrdfEval b; };
-bool lightsAreFew() { return g_frame.lightCount <= 4 && g_frame.meshLightCount == 0; } // look at all of them and do without the reuse
-Survivor candidates(uint2 px, Surface s, float3 v, inout Rng rng) {
-    Survivor o; o.r.light = NO_INDEX; o.r.prim = 0; o.r.u = 0; o.r.W = 0; o.r.M = 1; o.wSum = o.target = 0; o.ls.irradiance = 0; o.ls.dir = s.normal; o.ls.dist = 0; o.b.diffuse = o.b.specular = 0; LightSample ls; BrdfEval b;
-    const bool few = lightsAreFew(); const uint M = few ? g_frame.lightCount : 4; float xi = rng.next(); // one number makes all the choices, so that over the frames every lamp gets its share evenly
-    for (uint i = 0; i < M; i++) {
-        LightPick k; if (few) { k.light = i; k.prim = 0; k.invPdf = M; k.L = loadLight(i); } else k = pickTileLight(g.lightTiles, px, rng); if (!lightMatters(k.L, s.position, s.normal, v, max3(s.f0()), sq(s.roughness))) continue;
-        float2 u = rng.next2(); float p = targetFunction(s, v, k.L, k.prim, u, ls, b), w = p * k.invPdf / M; o.wSum += w; if (w <= 0) continue; const float a = w / o.wSum; if (xi >= a) xi = (xi - a) / max(1 - a, 1e-6); else { xi /= a; o.r.light = k.light; o.r.prim = k.prim; o.r.u = u; o.target = p; o.ls = ls; o.b = b; }
-    }
-    o.r.W = o.target > 0 ? o.wSum / o.target : 0; return o;
-}
-bool reuse(uint2 px, Surface s, float3 v, float viewDepth, inout Rng rng, inout Survivor o) { // true when an older light won
-    bool older = false; float wTotal = o.wSum; if (!g_frame.historyValid) return false; LightSample ls; BrdfEval b; // every reservoir counts with weight p * W * M
-    Texture2D<float2> motion = ResourceDescriptorHeap[g.motion]; Texture2D<uint4> prev = ResourceDescriptorHeap[g.prevReservoir]; Texture2D<float> pd = ResourceDescriptorHeap[g.prevDepth]; Texture2D<float4> pn = ResourceDescriptorHeap[g.prevNormal]; float2 base = float2(px) + 0.5 + motion[px];
-    for (uint k = 0; k < 1 + g.spatialReuse && o.r.M < 4; k++) { // the neighbour only helps out where there is no history: what is in shadow there may be lit here, and the average would get too dark
-        float2 q = base + (k == 0 ? float2(rng.white(), rng.white()) - 0.5 : diskSample(float2(rng.white(), rng.white())) * 24); int2 qi = int2(floor(q)); if (any(qi < 0) || qi.x >= int(g_frame.renderW) || qi.y >= int(g_frame.renderH)) continue;
-        float d = pd[qi]; if (abs(d - viewDepth) > 0.1 * viewDepth || dot(octDecode(pn[qi].xy), s.normal) < 0.9) continue;
-        Reservoir h = unpackReservoir(prev[qi]); if (h.M <= 0) continue; h.M = min(h.M, k == 0 ? 6 : 4); o.r.M += h.M; if (h.light >= g_frame.lightCount) continue;
-        float p = targetFunction(s, v, loadLight(h.light), h.prim, h.u, ls, b), w = p * h.W * h.M; wTotal += w; if (w > 0 && rng.white() * wTotal < w) { o.r.light = h.light; o.r.prim = h.prim; o.r.u = h.u; o.target = p; o.ls = ls; o.b = b; older = true; }
-    }
-    o.r.W = o.target > 0 ? wTotal / (o.target * o.r.M) : 0; return older;
-}
 
 // The surface behind a pixel, from the G-buffer
 Surface loadSurface(uint2 px, float depth) {
     Texture2D<float4> aT = ResourceDescriptorHeap[g.albedo], nT = ResourceDescriptorHeap[g.normal], mT = ResourceDescriptorHeap[g.material]; float4 a = aT[px], n = nT[px], m = mT[px];
     Surface s; s.position = worldFromDepth(px, depth); s.normal = octDecode(n.xy); s.geoNormal = octDecode(n.zw); s.baseColor = a.rgb * a.rgb; s.metallic = a.a; s.roughness = max(m.x, 0.02); s.transmission = m.y; s.clearcoat = m.z; s.clearcoatRoughness = 0.05; unpackIor(m.w, m.y, s.ior, s.translucency); s.emissive = 0; s.alpha = 1; s.attenuation = 0; s.flags = 0; s.frontFace = true; return s;
-}
-
-// Local lights. A pass of its own: two medium shaders run faster than a big one, and a big one hung the GPU.
-[numthreads(8, 8, 1)] void direct(uint2 px : SV_DispatchThreadID) {
-    if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return;
-    Texture2D<float> depthT = ResourceDescriptorHeap[g.depth]; RWTexture2D<float4> oD = ResourceDescriptorHeap[g.outDiffuse], oS = ResourceDescriptorHeap[g.outSpecular]; float depth = depthT[px];
-    if (depth <= 0 || !lampsReach(worldFromDepth(px, depth))) { oD[px] = 0; oS[px] = 0; if (g_frame.lightCount) { RWTexture2D<uint4> r = ResourceDescriptorHeap[g.reservoir]; r[px] = uint4(NO_INDEX, 0, 0, 0); } return; }
-    Surface s = loadSurface(px, depth); float3 v = normalize(g_frame.cameraPos.xyz - s.position), o = offsetRay(s.position, s.geoNormal), diffuse = 0, specular = 0; Rng rng = makeRng(px, g_frame.frameIndex, 0); rng.state = pcg(rng.state);
-    Survivor o1; const bool few = lightsAreFew(); const uint steps = g_frame.lightCount == 0 ? 1 : few ? 2 : 3;
-    for (uint k = 1; k < steps; k++) { // 1 = the best new candidate, 2 = the light that is used
-        float3 l = s.normal, d = 0, sp = 0; float dist = FLT_BIG; bool known = false;
-        { if (k == 1) o1 = candidates(px, s, v, rng); else known = !reuse(px, s, v, depth, rng, o1); l = o1.ls.dir; dist = o1.ls.dist * 0.999; d = o1.b.diffuse * o1.ls.irradiance * o1.r.W; sp = o1.b.specular * o1.ls.irradiance * o1.r.W; }
-        if (max3(d + sp) <= 0) continue;
-        if (!known && traceShadow(s.translucency > 0 && dot(l, s.geoNormal) < 0 ? offsetRay(s.position, -s.geoNormal) : o, l, dist, rng.white(), RAYMASK_SHADOW | RAYMASK_FINE)) { o1.r.W = o1.wSum = o1.target = 0; continue; }
-        if (k == 1 && !few) continue; diffuse += d; specular += sp;
-    }
-    if (g_frame.lightCount > 0) { RWTexture2D<uint4> outR = ResourceDescriptorHeap[g.reservoir]; outR[px] = packReservoir(o1.r); }
-
-    if (g.rays == 2) specular /= lerp(max(specularAlbedo(s.f0(), max(dot(s.normal, v), 1e-3), s.roughness), 0.02), 1, s.transmission);
-    oD[px] = float4(toHalf(diffuse), 0); oS[px] = float4(toHalf(clampFirefly(specular, 500)), 0); // with other settings not divided by the specular albedo yet
 }
 
 // Which pixels get a path of their own in this frame. They are written to a list, eight by eight, so that the GPU does not spend time on the others
@@ -71,7 +20,7 @@ groupshared uint gs_count, gs_first;
     if (gi == 0) { gs_count = 0; gs_first = 0; } GroupMemoryBarrierWithGroupSync(); bool own = false; uint slot = 0;
     if (px.x < uint(g_frame.renderW) && px.y < uint(g_frame.renderH)) {
         Texture2D<float> depthT = ResourceDescriptorHeap[g.depth]; const float depth = depthT[px]; if (depth > 0) {
-            Texture2D<float4> mT = ResourceDescriptorHeap[g.material]; const float4 m = mT[px]; own = m.x < 0.45 || m.y > 0 || m.z > 0; }
+            Texture2D<float4> mT = ResourceDescriptorHeap[g.material]; const float4 m = mT[px]; own = (m.x < OWN_MIRROR && ownMirror(px, m.x) > 0) || m.y > 0 || m.z > 0; }
     }
     if (own) InterlockedAdd(gs_count, 1, slot); GroupMemoryBarrierWithGroupSync(); RWByteAddressBuffer a = ResourceDescriptorHeap[g.args];
     if (gi == 0 && gs_count) { uint first, old; a.InterlockedAdd(12, gs_count, first); gs_first = first; a.InterlockedMax(0, (first + gs_count + 63) / 64, old); a.InterlockedMax(4, 1, old); a.InterlockedMax(8, 1, old); } GroupMemoryBarrierWithGroupSync();
@@ -90,7 +39,7 @@ groupshared uint gs_count, gs_first;
     Path p; p.origin = o; p.dir = mirrored(-v, s.normal, s.geoNormal); p.T = 1; p.cone = depth * g_frame.pixelSpread; p.spread = g_frame.pixelSpread; p.stage = STAGE_FOLLOW; p.inside = false; p.smooth = true;
     if (s.transmission > 0 && rng.next() < s.transmission) { F = fresnelDielectric(nv, 1 / s.ior); refracted = refract(-v, s.normal, 1 / s.ior); p.T = F; if (F < 0.12) p.spread = max(p.spread, BLURRED * 1.01); /* a tenth of the picture: colours from the cache will do */ paths = F < 1 && dot(refracted, refracted) > 0.5 ? 2 : 1; }
     else {
-        const float own = shiny ? 1 - smoothstep(0.35, 0.45, s.roughness) : 1; float pc = shiny && own <= 0 ? 1 : 0.3 * s.clearcoat, Fc = fresnel(0.04, nv).x * s.clearcoat, kb = own * (1 - Fc) / max(1 - pc, 1e-3), ps = shiny ? 1 : specularProbability(s, nv), xi = rng.next(); float2 u = rng.next2();
+        const float own = shiny ? ownMirror(px, s.roughness) : 1; float pc = shiny && own <= 0 ? 1 : 0.3 * s.clearcoat, Fc = fresnel(0.04, nv).x * s.clearcoat, kb = own * (1 - Fc) / max(1 - pc, 1e-3), ps = shiny ? 1 : specularProbability(s, nv), xi = rng.next(); float2 u = rng.next2();
         if (xi < pc) p.T = Fc / pc;
         else if (shiny || (xi - pc) / (1 - pc) < ps) { float3 l, wt; float pdf; if (sampleSpecular(s, v, u, l, wt, pdf)) { p.dir = l; p.T = wt * kb / ps; p.spread += s.roughness * s.roughness * 0.5; p.smooth = s.roughness < LIGHT_RAY_ROUGHNESS; limit = lerp(50, 12, s.roughness); } else paths = 0; }
         else { p.dir = toWorld(cosineSample(u), s.normal); p.spread = 0.1; p.stage = STAGE_SHADE; p.smooth = false; isDiffuse = true; limit = 30; kD = saturate(1 - luminance(specA)) * kb / (1 - ps); if (dot(p.dir, s.geoNormal) <= 0) paths = 0; }

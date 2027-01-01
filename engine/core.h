@@ -15,3 +15,4 @@
 #include "audio/audio.h"
 #include "ui/ui.h"
 #include "app/game.h"
+#include "app/net.h"

@@ -14,7 +14,7 @@ static void dumpDred() {
             if (done == 0 || done >= n->BreadcrumbCount) continue;
             CORE_ERROR("DRED: list stopped at op %u of %u (op type %d)", done, n->BreadcrumbCount, int(n->pCommandHistory[done]));
             string at; vector<string> stack; for (u32 i = 0, k = 0; i <= done; i++) { if (n->pCommandHistory[i] == D3D12_AUTO_BREADCRUMB_OP_BEGINEVENT) { string name = "?"; for (; k < n->BreadcrumbContextsCount && n->pBreadcrumbContexts[k].BreadcrumbIndex <= i; k++) if (n->pBreadcrumbContexts[k].BreadcrumbIndex == i && n->pBreadcrumbContexts[k].pContextString) name = narrow(n->pBreadcrumbContexts[k].pContextString); stack.push_back(name + format(" (op %u)", i)); } else if (n->pCommandHistory[i] == D3D12_AUTO_BREADCRUMB_OP_ENDEVENT && !stack.empty()) stack.pop_back(); }
-            { u32 begun = 0; for (u32 i = 0; i <= done; i++) begun += n->pCommandHistory[i] == D3D12_AUTO_BREADCRUMB_OP_BEGINEVENT; for (auto& f : g.frames) if (begun && begun <= f.timers.size()) CORE_ERROR("  the pass was \"%s\"", f.timers[begun - 1].name); } /* the names in the records themselves are missing on many drivers */ for (auto& x : stack) at += x + " > "; CORE_ERROR("  in pass: %s contexts %u", at.c_str(), n->BreadcrumbContextsCount); string ops; for (u32 i = done > 14 ? done - 14 : 0; i <= done && i < n->BreadcrumbCount; i++) ops += format("%d ", int(n->pCommandHistory[i])); CORE_ERROR("  last ops: %s", ops.c_str());
+            { u32 begun = 0; for (u32 i = 0; i <= done; i++) begun += n->pCommandHistory[i] == D3D12_AUTO_BREADCRUMB_OP_BEGINEVENT; for (auto& f : g.frames) if (begun && begun <= f.timers.size()) { string all; for (u32 k = begun > 6 ? begun - 6 : 0; k < f.timers.size() && k < begun + 2; k++) all += format("%s%s (level %u)", all.empty() ? "" : ", ", f.timers[k].name.c_str(), f.timers[k].depth); CORE_ERROR("  the pass was \"%s\", number %u of %u: %s", f.timers[begun - 1].name.c_str(), begun, u32(f.timers.size()), all.c_str()); } } /* the names in the records themselves are missing on many drivers */ for (auto& x : stack) at += x + " > "; CORE_ERROR("  in pass: %s contexts %u", at.c_str(), n->BreadcrumbContextsCount); string ops; for (u32 i = done > 14 ? done - 14 : 0; i <= done && i < n->BreadcrumbCount; i++) ops += format("%d ", int(n->pCommandHistory[i])); CORE_ERROR("  last ops: %s", ops.c_str());
         }
     D3D12_DRED_PAGE_FAULT_OUTPUT1 pf{};
     if (SUCCEEDED(dred->GetPageFaultAllocationOutput1(&pf)) && pf.PageFaultVA) {
@@ -244,7 +244,13 @@ void destroy(Texture& t) {
 }
 
 // ---- frame --------------------------------------------------------------------------------------------------------
-static void waitFence(u64 v) { if (g.fence->GetCompletedValue() == ~0ull) check(g.device->GetDeviceRemovedReason(), "frame"); if (g.fence->GetCompletedValue() < v) { check(g.fence->SetEventOnCompletion(v, g.fenceEvent), "SetEventOnCompletion"); if (WaitForSingleObject(g.fenceEvent, 8000) == WAIT_TIMEOUT) check(g.device->GetDeviceRemovedReason(), "GPU wait"); } }
+static void waitFence(u64 v) { // a card that is only slow, because a game beside this one takes all of it, is waited for: what it still reads must not be written over
+    for (bool told = false;;) {
+        const u64 now = g.fence->GetCompletedValue(); if (now == ~0ull) check(g.device->GetDeviceRemovedReason(), "frame"); if (now >= v) return;
+        check(g.fence->SetEventOnCompletion(v, g.fenceEvent), "SetEventOnCompletion"); if (WaitForSingleObject(g.fenceEvent, 8000) != WAIT_TIMEOUT) continue;
+        check(g.device->GetDeviceRemovedReason(), "GPU wait"); if (!told) CORE_WARN("The graphics card has not finished a picture for 8 seconds: another program probably needs all of it"); told = true;
+    }
+}
 static void collect(Frame& f) {
     vector<Garbage> dead; { std::lock_guard l(g.garbageMutex); dead.swap(f.garbage); }
     for (Garbage& x : dead) { g.views.free(x.descriptor); g.rtvs.free(x.rtv); g.dsvs.free(x.dsv); }
@@ -289,13 +295,13 @@ static void submit() {
 }
 void submitAndWait() { submit(); waitIdle(); openList(g.frames[frameSlot()]); }
 // A picture that is ready between two refreshes of the screen waits for the next one. At 100 fps on a 144 Hz screen some stay for one refresh and some for two, and movements tremble a little.
-// Where it costs next to nothing (work of 13 ms, two refreshes of 6.9 ms) all of them stay equally long. Never at the price of many pictures: 63 fps are better than an even 48
+// Where it costs next to nothing (work of 13 ms, two refreshes of 6.9 ms), and where 60 and more are left (an even 71 instead of a trembling 94), all of them stay equally long. Never at the price of many pictures: 63 fps are better than an even 48
 static bool ownPace() { const auto& p = g.pace; return p.period && p.nominal && p.period > p.nominal * 1.15; }
 f64 paceSeconds() { const auto& p = g.pace; return g.vsync && p.period && !ownPace() && (p.interval > 1 || p.slow < p.period * 950) ? p.period * p.interval : 0; }
 void setEvenPace(bool on) { g.pace.even = on; }
 static void keepPace(u32 refreshes, u32 pictures) {
     auto& p = g.pace; const f64 now = timeSeconds(); static f64 last = now; const f32 dt = f32(min(now - last, .1)); last = now; p.slow = max(g.gpuMs, p.slow - dt * 2); if (!g.vsync || !p.even || ownPace()) { p.interval = 1; p.late = 0; return; } if (now - p.changed < .15) return; // what was on its way still has the old pace
-    const f32 one = f32(p.period * 1000); const u32 need = u32(std::ceil(p.slow * 1.05f / one)), want = need >= 2 && need <= 4 && f32(need) * one < p.slow * 1.17f && now > p.wait ? need : 1; if (p.interval > 1) p.late += (saturate(f32(refreshes) / f32(pictures) - f32(p.interval)) - p.late) * (1 - std::pow(.94f, f32(pictures)));
+    const f32 one = f32(p.period * 1000); const u32 need = u32(std::ceil(p.slow * 1.05f / one)), want = need >= 2 && need <= 4 && f32(need) * one < p.slow * (f32(need) * one > 16.8f ? 1.17f : p.interval == need ? 1.6f : 1.4f) /* not back and forth at the limit */ && now > p.wait ? need : 1; if (p.interval > 1) p.late += (saturate(f32(refreshes) / f32(pictures) - f32(p.interval)) - p.late) * (1 - std::pow(.94f, f32(pictures)));
     if (p.interval > 1 && p.late > .2f) { /* something else holds it up */ p.retry = now - p.changed < 4 ? min(p.retry * 2, 120.) : 5; p.wait = now + p.retry; p.interval = 1; p.late = 0; p.changed = p.calm = now; return; }
     if (want == p.interval) p.calm = now; else if (now - p.calm > .5) { p.interval = want; p.late = 0; p.changed = p.calm = now; }
 }
@@ -369,7 +375,7 @@ bool readbackTexture(Texture& t, vector<u8>& out, u32& rowPitch) {
     rowPitch = t.width * bytesPerBlock(t.format); out.resize(size_t(rowPitch) * t.height);
     for (u32 y = 0; y < t.height; y++) memcpy(out.data() + size_t(y) * rowPitch, rb.mapped + u64(y) * fp.Footprint.RowPitch, rowPitch);
     destroy(rb);
-    submit(); g.queue->Signal(g.fence.Get(), ++g.fenceValue); g.frames[frameSlot()].fence = g.fenceValue; g.inFrame = false; // close without presenting
-    return true;
+    endQuietly(); return true;
 }
+void endQuietly() { submit(); g.queue->Signal(g.fence.Get(), ++g.fenceValue); g.frames[frameSlot()].fence = g.fenceValue; g.inFrame = false; }
 } // namespace core::rhi

@@ -1,5 +1,60 @@
 # Changes
 
+## 0.7.0
+
+- Faster: outside in a big house scene 90 instead of 56 pictures a second, inside 117 instead of 107 (RTX 2060 SUPER, DLSS Balanced, 1166x678). While light is still being learned it only takes the time that is left, so a new level no longer stutters
+- Games with many monsters, shots and loot run twice as fast: 105 instead of 50 pictures a second in the same battle with 250 monsters. Everything that appeared, flashed or stopped for a moment used to count as a change of the level, and its light was worked out again without a pause
+- `updateTexture` pictures (`mem:name`) work on sprites as well: maps, darkness, drawing in 2D games
+- Light of a big house is finished after about a minute in the editor instead of four
+- No single spots of light on far walls that vanish when one comes closer
+- Playing together: `net::host`, `net::join`, `net::send`, `net::messages`, see `docs/code.md`
+- Compiled shaders that nobody has used for two weeks are thrown away by themselves. After much work on shaders they had grown to a gigabyte
+- Bounced light is built anew: it is worked out once, kept at the surfaces of the level and only learned again where something changes. Walls, corridors and shadows stand still while the camera walks and turns, at any distance. In a big house the whole picture takes 6.6 instead of 11.4 ms
+- The editor saves that light next to the project and finished games bring it along, so a level starts with its light complete. A level that is only opened from a running game keeps its light as well: it used to be learned anew at every start, in the middle of the picture
+- Starting a level with many loose things no longer makes half of its light start over, and light that is learned for the first time settles softly instead of jumping in patches
+- No points of daylight in the corners of dark rooms, where two walls and the ceiling touch
+- A room whose lamp goes out is black after about two seconds, also in a big level that is still being learned
+- A room whose last window or door is closed gets really dark, also with white walls, and no ray of the sun stays in its fog
+- Fog in rooms: no pale or yellow patches and no bright points of daylight along the walls any more
+- The light of a level is always kept when it is left, also after a short walk; before that it had to be learned again at every start
+- A level that is opened for the first time gets its light ahead of the player: no room lights up only when one looks into it
+- A project with a 2D scene in it packs the light of its other scenes as well
+- A few loose things that lie elsewhere no longer make a small level forget its light
+- A lamp that moves, a torch for example, lights up its surroundings within a few frames and without a patch. When a door opens or a wall disappears, the light of the room follows within about a second
+- `lighting=Fast` has the same calm bounced light. `lighting=Live` is the old way, for worlds that never stand still
+- Automatic brightness is calmer: a glance at a window no longer makes the walls of a room darker and brighter
+- The light of lamps and its shadows are new: exact from the first picture on, without noise. Nothing flickers any more and no patches run through the shadows while the camera turns or walks
+- What a turn uncovers is lit at once, instead of clearing up over half a second
+- Dark rooms with light only in the gaps of a door: no squares around the door, no blotches on it, and no outline of the last picture on the floor while turning
+- Long corridors, and rooms whose light comes through a gap or a far window, are free of blotches: rays now know where the light comes from
+- Walking through corridors: the light no longer changes with every step, highlights follow the camera at once, and the relief of the walls stays while moving
+- The weapon and the hands no longer light up and go dark while walking
+- A new scene appears with its light finished. It used to be learned while walking around, patch by patch, for several seconds
+- A muzzle flash no longer leaves patches of light in the rooms and corridors behind it
+- Projects with own shaders start without compiling everything again each time
+- Materials with own shaders are ready before the first picture. At the first start of a project a level could stand there white for most of a minute, with light to match
+- Editor: no more jerk of the picture twice a second while playing
+- Touching things with very many triangles no longer costs 80 ms per frame, collision shapes keep only what can be felt
+- Standing at a window costs less than half of what it did, 2.3 instead of 5.6 ms
+- Sharper picture in small windows and in the view of the editor
+- Screens with 120 Hz and more: pictures stay equally long where that leaves at least 60 per second
+- Walls, floors and ceilings shine next to windows as they do in reality: rough surfaces at flat angles had only a quarter of their reflection
+- Glass is free of grain and dots, with the built in filter and with Ray Reconstruction, and what lies behind a window stays sharp while walking
+- Turning quickly: the engine remembers the light of the places around the camera, also of those behind it, and shows them finished in the first picture
+- Neon tubes, ceiling panels and other glowing boxes and balls light their surroundings without noise and with exact shadows
+- Editor: the menu for the quality of the picture now also switches between ray traced and fast shadows
+- Going from a scene with plants to one without and back could freeze the graphics card ("The GPU device was lost"): things of the old scene stayed in its list after their memory was freed
+- When another program keeps the graphics card fully busy the engine waits for its turn; after 8 seconds it used to go on and wrote over what the card was still reading
+- Rooms with small windows, rooms behind other rooms and houses in the woods are much closer to the right brightness, a large part of the bounced light got lost on the way
+- Closed rooms no longer keep sunlight that fell in while their walls were still loading
+- Soft edges of shadows are smooth, of the sun and of lamps, and glowing things light what is right beside them
+- With more than 16 lamps in sight every one of the 32 strongest is exact
+- The fourth number of baseColor was lost when a material was saved or loaded: alphaMode=Blend now really lets through what it says. Panes, foil and holograms are smooth, without dots, and their shadows as well
+- Curtains, paper and lampshades pass light on into the room
+- Glass reflects what is outside of the picture without streaks, and what lies behind a pane stays sharp
+- New command: sweep moves the camera and saves every picture, to find flicker
+- RenderSettings.spatialReuse is gone, it did nothing any more
+
 ## 0.6.0
 
 - No more patches of light that appear in shadows and slowly fade: bounced light stands still when nothing changes, with ray tracing and without it

@@ -39,7 +39,7 @@ stop
 - `help` = all commands. `schema Name` = all fields of a component, `Material` or `RenderSettings` with defaults, limits and hints. Ask that instead of guessing or reading headers.
 - `get X` shows only what differs from the defaults, plus world position, bounds and read only state. `ls Light` finds entities by name or component.
 - `play`, `wait 60` (frames, 60 = one second headless), `key W frames=30`, `mouse dx=100`, `send Door open`, `stop` test a game without anybody. `stop` restores the scene.
-- `shot a.png` waits 40 frames so that the light settles, `frames=0` takes this moment. Look at pictures at 640x360 first, they are cheap.
+- `shot a.png` waits 40 frames so that the light settles, `frames=0` takes this moment. Look at pictures at 640x360 first, they are cheap. `sweep shots/a rotation=0,40,0 frames=40` moves the editor camera and saves every picture: flicker and trails only show in motion.
 - `stats` gives frame rate, time per pass and memory. Compare `gpuBestMs` and the `best` values: other programs may use the graphics card.
 - With the editor open, files that change on disk reload by themselves: models, textures, materials, shaders, scenes, `src/`, `project.json`.
 
@@ -93,9 +93,9 @@ Registered fields appear in the editor, in scenes and in saved games; `State{}` 
 
 ## What costs time (RTX 2060 SUPER, 1080p, DLSS Performance)
 
-Ray tracing off (`render lighting=Fast`: shadow maps, the same bounced light) saves a third of the time in a small scene and nothing in forests and big houses: on an RTX card keep the rays, it is for the others. City with 20 000 objects and 500 lamps 100 to 115 fps, with 100 000 objects 90, showcase 135. Of 10 ms bounced light takes 3, the shadow of the sun 1.5, DLSS 2, volumetric fog up to 1.5: nearly constant, the number of objects hardly matters. Terrain with 56 000 plants 150 fps and more at 720p. Dense forest with 29 000 plants 95 to 100, inside a ruined house with 650 objects 160. Cheap: decals 0.01 ms, 100 traced sounds 0.2 ms, 1700 particles 0.1 ms, depth of field 0.2 ms, motion blur 0.1 ms, 300 animated people below 1 ms, 3000 walking agents 2 ms.
+Bounced light is worked out once, kept in `.core/light` and packed into finished games: open each scene in the editor and leave it alone for a minute or two before `package`. Ray tracing off (`render lighting=Fast`: shadow maps, the same bounced light) is for cards that are slow at rays, on an RTX card keep the rays. City with 20 000 objects and 500 lamps 100 to 115 fps, with 100 000 objects 90, showcase 135. Of 10 ms bounced light takes 3, the shadow of the sun 1.5, DLSS 2, volumetric fog up to 1.5: nearly constant, the number of objects hardly matters. Terrain with 56 000 plants 150 fps and more at 720p. Dense forest with 29 000 plants 95 to 100, inside a ruined house with 650 objects 160. Cheap: decals 0.01 ms, 100 traced sounds 0.2 ms, 1700 particles 0.1 ms, depth of field 0.2 ms, motion blur 0.1 ms, 300 animated people below 1 ms, 3000 walking agents 2 ms.
 Rules: many different lamps are fine. Repeat models instead of making new ones. Agents without a CharacterController are far cheaper. Shadows of dense grass cost about 1 ms (`Foliage.shadows=false` saves it). 2D runs at several hundred fps.
 
 ## Not there
 
-Network play, Steam, consoles. Particles and decals are missing in reflections. FSR 4 and AMD cards are untested.
+Steam, consoles, servers that find players for each other (`net::` joins by address, `docs/code.md`). Particles and decals are missing in reflections. Of several panes of glass behind each other only the nearest is drawn. FSR 4 and AMD cards are untested.

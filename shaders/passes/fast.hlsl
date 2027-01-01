@@ -2,7 +2,10 @@
 #include "include/fast.hlsl"
 #include "include/light.hlsl"
 #include "include/cache.hlsl"
-struct Push { uint albedo, normal, material, depth, outA, outB, occlusion, lightTiles; uint previous, prevDepth, vis, visible, behind, behindDepth, emissive, gatherD, gatherS; };
+#ifdef RAYS
+#include "include/path.hlsl"
+#endif
+struct Push { uint albedo, normal, material, depth, outA, outB, occlusion, lightTiles; uint previous, prevDepth, vis, visible, behind, behindDepth, emissive, gatherD, gatherS, few; };
 ConstantBuffer<Push> g : register(b0);
 float ign(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))); }
 
@@ -60,7 +63,9 @@ Surface loadSurface(uint2 px, float depth) {
     Texture2D<float4> aT = ResourceDescriptorHeap[g.albedo], nT = ResourceDescriptorHeap[g.normal], mT = ResourceDescriptorHeap[g.material]; const float4 a = aT[px], n = nT[px], m = mT[px];
     Surface s; s.position = worldFromDepth(px, depth); s.normal = octDecode(n.xy); s.geoNormal = octDecode(n.zw); s.baseColor = a.rgb * a.rgb; s.metallic = a.a; s.roughness = max(m.x, 0.02); s.transmission = m.y; s.clearcoat = m.z; s.clearcoatRoughness = 0.05; unpackIor(m.w, m.y, s.ior, s.translucency); s.emissive = 0; s.alpha = 1; s.attenuation = 0; s.flags = 0; s.frontFace = true; return s;
 }
+#ifndef RAYS
 float3 mirrored(float3 v, float3 n, float3 gn) { const float3 r = reflect(v, n); const float k = dot(r, gn); return k < 0.02 ? normalize(r + gn * (0.02 - 2 * min(k, 0))) : r; }
+#endif
 // What a surface sees in direction d. unknown: light of places that nobody has looked at yet
 float3 mirror(uint2 px, Surface s, float3 d, float rough, float turn, float3 unknown) {
     const float3 from = offsetRay(s.position, s.geoNormal); const Hit h = traceClosest(from, d, FLT_BIG, turn, RAYMASK_VISIBLE); if (!h.valid) return skyRadiance(d, rough * 5); const float3 p = from + d * h.t;
@@ -80,23 +85,68 @@ float3 mirror(uint2 px, Surface s, float3 d, float rough, float turn, float3 unk
     oD[px] = float4(toHalf(diffuse), 0); oS[px] = float4(toHalf(specular / lerp(specA, 1, s.transmission)), 1);
 }
 
-// Water and glass, over the finished picture of what lies behind
-[numthreads(8, 8, 1)] void glass(uint2 px : SV_DispatchThreadID) {
-    if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return; Texture2D<float4> back = ResourceDescriptorHeap[g.behind]; RWTexture2D<float4> o = ResourceDescriptorHeap[g.outA]; Texture2D<uint> visT = ResourceDescriptorHeap[g.vis]; const uint id = visT[px]; if (id == 0) { o[px] = back[px]; return; }
-    Texture2D<float> dT = ResourceDescriptorHeap[g.depth], bT = ResourceDescriptorHeap[g.behindDepth]; const float depth = dT[px]; const Surface s = loadSurface(px, depth); const float3 ray = g_frame.cameraPos.xyz - s.position, v = normalize(ray); const float2 size = float2(g_frame.renderW, g_frame.renderH); const float nv = max(dot(s.normal, v), 1e-3), turn = ign(float2(px) + 5.588238 * (g_frame.frameIndex & 63)), E = g_frame.exposure;
-    StructuredBuffer<uint2> list = ResourceDescriptorHeap[g.visible]; const uint2 w = list[(id - 1) >> 7]; const Instance inst = loadInstance(w.x); const Mesh m = loadMesh(inst.mesh); ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(m.buffer)]; const Material mat = loadMaterial(materialIndex(inst, loadGeometry(m.geometryOffset + (b.Load<Meshlet>(m.meshletOffset + w.y * 32).counts >> 16)))); const float3 fade = float3(mat.attenuationR, mat.attenuationG, mat.attenuationB);
-    const float F = fresnelDielectric(nv, 1 / max(s.ior, 1.01)), open = traceRoof(s.position) ? 0.2 : 1; const float3 r = refract(-v, s.normal, 1 / max(s.ior, 1.01)); const float cosv = 1 / length(primaryRay(pixelUv(px)));
-    float2 uv = (float2(px) + 0.5) / size; float z = bT[px]; const bool pane = (inst.flags & INST_PANE) && max3(fade) <= 0; const float gap = z > 0 ? (z - depth) / cosv : 50, go = pane ? 0 : min(gap * 0.8, 1.5); /* light leaves a pane in the direction it came from */ const float4 q = mul(g_frame.worldToClipNoJitter, float4(s.position + r * go, 1)); const float2 t = float2(q.x / q.w * 0.5 + 0.5, 0.5 - q.y / q.w * 0.5); if (all(t > 0) && all(t < 1)) { const float z2 = bT[uint2(t * size)]; if (z2 <= 0 || z2 > depth) { uv = t; z = z2; } }
-    const float path = z > 0 ? min((z - depth) / cosv, 50) : 50; const float3 through = back.SampleLevel(s_clamp, uv, 0).rgb / E * s.baseColor * exp(-fade * min(path, 12)); const float3 d = reflect(-v, s.normal), up = d.y < 0.02 && s.geoNormal.y > 0.9 ? normalize(float3(d.x, 0.02 - d.y * 0.5, d.z)) : d; float3 L = 0; float2 hit; const bool seen = screenRay(bT, s.position + s.geoNormal * 0.02, up, turn, 20, 45, hit); const float2 rim = min(hit, 1 - hit); const float known = seen ? saturate(min(rim.x, rim.y) * 10) : 0;
+// Water and glass, over the finished picture of what lies behind. Three steps: `glassLight` finds out what the glass itself shows, its mirror image and the light on it, with one ray each. `glassSteady` averages both over the last
+// frames and the pixels around, each in its own way: the light stays on the glass, the mirror image lies behind it. `glass` puts everything together. 
+struct Glass { Surface s; float depth; float3 position, ray, v; Material mat; Instance inst; bool veil, pane, clear; float F, nv; float3 fade; };
+bool loadGlass(uint2 px, out Glass o) {
+    o = (Glass)0; Texture2D<uint> visT = ResourceDescriptorHeap[g.vis]; const uint id = visT[px]; if (id == 0) return false; Texture2D<float> dT = ResourceDescriptorHeap[g.depth]; o.depth = dT[px]; o.s = loadSurface(px, o.depth); o.position = o.s.position; o.ray = g_frame.cameraPos.xyz - o.position; o.v = normalize(o.ray); o.nv = max(dot(o.s.normal, o.v), 1e-3);
+    StructuredBuffer<uint2> list = ResourceDescriptorHeap[g.visible]; const uint2 w = list[(id - 1) >> 7]; o.inst = loadInstance(w.x); const Mesh m = loadMesh(o.inst.mesh); ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(m.buffer)]; o.mat = loadMaterial(materialIndex(o.inst, loadGeometry(m.geometryOffset + (b.Load<Meshlet>(m.meshletOffset + w.y * 32).counts >> 16)))); o.fade = float3(o.mat.attenuationR, o.mat.attenuationG, o.mat.attenuationB);
+    o.veil = o.mat.flags & MAT_VEIL; o.pane = (o.inst.flags & INST_PANE) && max3(o.fade) <= 0; o.clear = o.veil || o.pane; o.F = fresnelDielectric(o.nv, 1 / max(o.s.ior, 1.01)); return true;
+}
+float2 pixelOf(float4x4 m, float3 p) { const float4 q = mul(m, float4(p, 1)); return float2(q.x / q.w * 0.5 + 0.5, 0.5 - q.y / q.w * 0.5) * float2(g_frame.renderW, g_frame.renderH); }
+
+// How much of its mirror image a clear pane shows. Looked at from the front it is a few percent: then one pixel of four looks for it in every frame, `glassSteady` has the others from the frames before
+float mirrorShare(Glass o) { return o.veil ? (1 - o.s.transmission) * max3(specularAlbedo(o.s.f0(), o.nv, o.s.roughness)) * (1 - smoothstep(0.3, 0.8, o.s.roughness)) : o.F; }
+// outA: the mirror image, w = how far away it is (negative: water, which looks different in every frame; 0: not looked for in this frame). Called twice: for every pixel, and with `few` = 1 for one of every four (all lanes busy)
+[numthreads(8, 8, 1)] void glassMirror(uint2 px : SV_DispatchThreadID) {
+    const bool few = g.few == 1; const uint f = g_frame.frameIndex; if (few) px = px * 2 + (uint2(f ^ f >> 1, f) & 1); if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return; RWTexture2D<float4> oA = ResourceDescriptorHeap[g.outA]; Glass o; if (!loadGlass(px, o)) { if (!few) oA[px] = 0; return; }
+    if ((o.clear && mirrorShare(o) < 0.1) != few) { if (!few) oA[px] = 0; return; }
+    Texture2D<float4> back = ResourceDescriptorHeap[g.behind]; Texture2D<float> bT = ResourceDescriptorHeap[g.behindDepth]; const Surface s = o.s; const float3 v = o.v; const float2 size = float2(g_frame.renderW, g_frame.renderH); const float turn = ign(float2(px) + 5.588238 * (g_frame.frameIndex & 63)), E = g_frame.exposure;
+    const float3 d = reflect(-v, s.normal), up = d.y < 0.02 && s.geoNormal.y > 0.9 ? normalize(float3(d.x, 0.02 - d.y * 0.5, d.z)) : d; float3 L = 0; float2 hit; float far = 1000; const bool seen = screenRay(bT, s.position + s.geoNormal * 0.02, up, turn, 20, 45, hit); const float2 rim = min(hit, 1 - hit); const float known = seen ? saturate(min(rim.x, rim.y) * 10) : 0;
+#ifdef RAYS
+    if (known < 1) { Rng rng = makeRng(px, g_frame.frameIndex, 21); Path p; p.origin = offsetRay(s.position, s.geoNormal); p.dir = up; p.T = 1; p.cone = o.depth * g_frame.pixelSpread; p.spread = g_frame.pixelSpread; p.stage = STAGE_FOLLOW; p.inside = false; p.smooth = true; // like any other mirror; what the cache does not know yet it learns here
+        L = clampFirefly(tracePath(p, pcg(px.x / 8 + pcg(px.y / 8 + pcg(g_frame.frameIndex))) & 15, rng, far), 400); if (far <= 0) far = 1000; }
+#else
     { Rng rng = makeRng(px, g_frame.frameIndex, 21); const float3 from = offsetRay(s.position, s.geoNormal); const Hit h = traceClosest(from, up, FLT_BIG, turn, RAYMASK_SCATTER); // colour and light of what it hits come from the radiance cache
-        if (!h.valid) L = skyRadiance(up); else { float3 n, a, glow, through; uint flags, cell; hitPlace(h.instance, h.geometry, h.prim, up, n, flags, through); const float4 c = cacheLookup(from + up * h.t, n, rng, cell); L = c.w > 0 && cacheColor(cell, a, glow) ? a * c.rgb + glow : ambientLight(n, 0.6) * float3(0.13, 0.15, 0.07); } }
-    if (known > 0) L = lerp(L, back.SampleLevel(s_clamp, hit, 0).rgb / E, known);
-    
+        if (!h.valid) L = skyRadiance(up); else { far = h.t; float3 n, a, glow, through; uint flags, cell; hitPlace(h.instance, h.geometry, h.prim, up, n, flags, through); const float4 c = cacheLookup(from + up * h.t, n, rng, cell); L = c.w > 0 && cacheColor(cell, a, glow) ? a * c.rgb + glow : ambientLight(n, 0.6) * float3(0.13, 0.15, 0.07); } }
+#endif
+    if (known > 0) { L = lerp(L, back.SampleLevel(s_clamp, hit, 0).rgb / E, known); const uint2 at = uint2(hit * size); far = lerp(far, distance(worldFromDepth(at, bT[at]), s.position), known); }
+    oA[px] = float4(min(finite3(L) * E, 60000), o.clear ? clamp(far, 0.01, 1000) : -1);
+}
+// outB: the light on the glass, w = depth
+[numthreads(8, 8, 1)] void glassLight(uint2 px : SV_DispatchThreadID) {
+    if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return; RWTexture2D<float4> oB = ResourceDescriptorHeap[g.outB]; Glass o; if (!loadGlass(px, o)) { oB[px] = 0; return; }
+    Texture2D<float4> back = ResourceDescriptorHeap[g.behind]; Texture2D<float> bT = ResourceDescriptorHeap[g.behindDepth]; const Surface s = o.s; const float3 v = o.v; const float2 size = float2(g_frame.renderW, g_frame.renderH); const float turn = ign(float2(px) + 5.588238 * (g_frame.frameIndex & 63)), E = g_frame.exposure;
 #ifdef RAYS
     const float sun = sunEnabled() && dot(s.geoNormal, g_frame.sunDirection.xyz) > 0 && !traceShadow(offsetRay(s.position, s.geoNormal), sunDirectionSample(float2(turn, frac(turn * 7.13))), FLT_BIG, 0.5) ? 1 : 0;
 #else
     const float sun = sunEnabled() ? sunShadow(s.position, s.geoNormal, turn) : 0;
 #endif
-    const BrdfEval k = evalBrdf(s, v, g_frame.sunDirection.xyz); float3 glint = k.specular * g_frame.sunColor.rgb * sun, diffuse = 0, unused = 0; Surface matt = s; matt.transmission = 0; lamps(px, matt, v, turn, diffuse, glint); const float nl = saturate(dot(s.normal, g_frame.sunDirection.xyz)); diffuse += (nl * INV_PI * g_frame.sunColor.rgb * sun + ambientLight(s.normal, open)); glint = min(glint, 400 / E);
-    float3 c = lerp(diffuse * s.baseColor, through, s.transmission) * (1 - F) + L * F + glint; if (g.emissive != NO_INDEX) { Texture2D<float3> eT = ResourceDescriptorHeap[g.emissive]; c += eT[px]; } o[px] = float4(min(finite3(applyFog(c, -v, length(ray))) * E, 60000), 1);
+    const BrdfEval k = evalBrdf(s, v, g_frame.sunDirection.xyz); float3 glint = k.specular * g_frame.sunColor.rgb * sun, diffuse = 0; Surface matt = s; matt.transmission = 0; lamps(px, matt, v, turn, diffuse, glint); const float nl = saturate(dot(s.normal, g_frame.sunDirection.xyz)); float3 around = ambientLight(s.normal, traceRoof(s.position) ? 0.2 : 1);
+    if (o.veil) { if (all((px + g_frame.frameIndex * uint2(1, 3)) % 4 == 0)) cacheAsk(s.position, s.geoNormal, matt.diffuseAlbedo()); const float4 c = cacheSmooth(s.position, s.geoNormal); around = lerp(around + diffuse, c.rgb, c.w); diffuse = 0; /* the lamps are in there already */ }
+    diffuse += nl * INV_PI * g_frame.sunColor.rgb * sun + around; glint = min(glint, 400 / E); const float3 rest = (1 - s.transmission) * (o.veil ? matt.diffuseAlbedo() * diffuse * (1 - o.F) + glint : diffuse * s.baseColor * (1 - o.F)) + (o.veil ? 0 : glint);
+    oB[px] = float4(min(finite3(rest) * E, 60000), o.depth);
+}
+// gatherD, gatherS: what glassLight has found; previous, prevDepth: the results of the last frame. outA: mirror image, w = number of frames; outB: light on the glass, w = depth
+[numthreads(8, 8, 1)] void glassSteady(uint2 px : SV_DispatchThreadID) {
+    const int2 size = int2(g_frame.renderW, g_frame.renderH); if (px.x >= uint(size.x) || px.y >= uint(size.y)) return; Texture2D<float4> aT = ResourceDescriptorHeap[g.gatherD], bT = ResourceDescriptorHeap[g.gatherS], nT = ResourceDescriptorHeap[g.normal]; RWTexture2D<float4> oA = ResourceDescriptorHeap[g.outA], oB = ResourceDescriptorHeap[g.outB];
+    float4 a = aT[px]; const float4 b = bT[px]; const bool looked = a.w != 0; if (b.w <= 0) { oA[px] = oB[px] = 0; return; } if (a.w < 0) { oA[px] = float4(a.rgb, 1); oB[px] = b; return; } const float depth = b.w; const float3 P = worldFromDepth(px, depth), G = octDecode(nT[px].zw); const float thick = 0.01 + 0.01 * depth;
+    float3 sum = 0, m1 = 0, m2 = 0, r1 = 0, r2 = 0, q1 = 0, q2 = 0; float4 fill = 0; float w = 0, many = 0, few = 0, some = 0, wf = 0; for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) { const int2 t = int2(px) + int2(x, y); if (any(t < 0) || any(t >= size)) continue; const float4 q = bT[t]; if (q.w <= 0 || abs(dot(worldFromDepth(t, q.w) - P, G)) > thick) continue; const float k = exp2(-0.25 * (x * x + y * y)); sum += q.rgb * k; w += k; m1 += q.rgb; m2 += q.rgb * q.rgb; many++; if (abs(x) < 3 && abs(y) < 3) { const float4 e = aT[t]; if (e.w <= 0) continue; const float j = exp2(-(x * x + y * y)); fill += e * j; wf += j; q1 += e.rgb; q2 += e.rgb * e.rgb; some++; if (abs(x) < 2 && abs(y) < 2) { r1 += e.rgb; r2 += e.rgb * e.rgb; few++; } } }
+    const bool sparse = few < 5; if (sparse) { r1 = q1; r2 = q2; few = some; } if (!looked) a = fill / max(wf, 1e-6); const float3 rest = sum / max(w, 1e-6); m1 /= max(many, 1); r1 /= max(few, 1); const float3 devB = sqrt(max(m2 / max(many, 1) - m1 * m1, 0)), devA = sqrt(max(r2 / max(few, 1) - r1 * r1, 0)); float4 A = float4(a.rgb, 1); float3 B = rest;
+    if (g.previous != NO_INDEX && g_frame.historyValid) {
+        Texture2D<float4> hA = ResourceDescriptorHeap[g.previous], hB = ResourceDescriptorHeap[g.prevDepth]; const float toNow = g_frame.exposure / g_frame.prevExposure, expected = lastDepth(px, P); const float3 image = P + normalize(P - g_frame.cameraPos.xyz) * a.w;
+        const float2 from[2] = {float2(px) + pixelOf(g_frame.prevWorldToClipNoJitter, lastPlace(px, P)) - pixelOf(g_frame.worldToClipNoJitter, P), float2(px) + pixelOf(g_frame.prevWorldToClipNoJitter, lastPlace(px, image)) - pixelOf(g_frame.worldToClipNoJitter, image)}; float3 light = 0, mirror = 0; float n = 0, w0 = 0, w1 = 0;
+        for (uint k = 0; k < 8; k++) { const float2 q = from[k >> 2]; const int2 c = int2(floor(q)), e = int2(k & 1, k >> 1 & 1), t = c + e; if (any(t < 0) || any(t >= size)) continue; const float2 f = q - c; const float v = (e.x ? f.x : 1 - f.x) * (e.y ? f.y : 1 - f.y); const float4 o = hB[t]; if (o.w <= 0 || abs(o.w - expected) > (k < 4 ? 0.03 : 0.2) * expected + 0.03) continue; const float4 h = hA[t]; if (k < 4) { light += o.rgb * v; n += h.w * v; w0 += v; } else { mirror += h.rgb * v; w1 += v; } }
+        if (w0 > 0.05) { n = min(n / w0 + 1, 32); const float3 room = 2 * devB + 0.1 * m1; B = lerp(clamp(light / w0 * toNow, m1 - room, m1 + room), rest, 1 / n); A.w = n; }
+        if (w1 > 0.05) { const float3 room = few > 0 ? 1.5 * devA + 0.05 * r1 : 1e6; A.rgb = lerp(clamp(mirror / w1 * toNow, r1 - room, r1 + room), a.rgb, !sparse ? 1 / clamp(A.w, 1, 4) : looked ? 1 / clamp(A.w, 1, 2.5) : 1 / clamp(A.w * 2, 1, 16)); /* hardly any noise in it, and every look into the last picture blurs it a little */ }
+    }
+    oA[px] = float4(toHalf(A.rgb), A.w); oB[px] = float4(toHalf(B), depth);
+}
+[numthreads(8, 8, 1)] void glass(uint2 px : SV_DispatchThreadID) {
+    if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return; Texture2D<float4> back = ResourceDescriptorHeap[g.behind]; RWTexture2D<float4> out4 = ResourceDescriptorHeap[g.outA]; Glass o; if (!loadGlass(px, o)) { out4[px] = back[px]; return; }
+    Texture2D<float> bT = ResourceDescriptorHeap[g.behindDepth]; const Surface s = o.s; const float2 size = float2(g_frame.renderW, g_frame.renderH); const float E = g_frame.exposure, cosv = 1 / length(primaryRay(pixelUv(px))); const float3 r = refract(-o.v, s.normal, 1 / max(s.ior, 1.01));
+    float2 uv = (float2(px) + 0.5) / size; float z = bT[px]; const float gap = z > 0 ? (z - o.depth) / cosv : 50, go = o.pane ? 0 : min(gap * 0.8, 1.5); /* light leaves a pane in the direction it came from */ const float4 q = mul(g_frame.worldToClipNoJitter, float4(s.position + r * go, 1)); const float2 t = float2(q.x / q.w * 0.5 + 0.5, 0.5 - q.y / q.w * 0.5); if (go > 0 && all(t > 0) && all(t < 1)) { const float z2 = bT[uint2(t * size)]; if (z2 <= 0 || z2 > o.depth) { uv = t; z = z2; } }
+    const float path = z > 0 ? min((z - o.depth) / cosv, 50) : 50; const float3 through = o.veil ? back[px].rgb / E : back.SampleLevel(s_clamp, uv, 0).rgb / E * s.baseColor * exp(-o.fade * min(path, 12)); Texture2D<float4> aT = ResourceDescriptorHeap[g.gatherD], rT = ResourceDescriptorHeap[g.gatherS]; const float3 L = aT[px].rgb / E, rest = rT[px].rgb / E;
+    float3 c = o.veil ? through * s.transmission + rest + (1 - s.transmission) * L * specularAlbedo(s.f0(), o.nv, s.roughness) * (1 - smoothstep(0.3, 0.8, s.roughness)) /* as much of it is there as its alpha says, its reflections too */ : through * s.transmission * (1 - o.F) + rest + L * o.F;
+    if (g.emissive != NO_INDEX) { Texture2D<float3> eT = ResourceDescriptorHeap[g.emissive]; c += eT[px]; } out4[px] = float4(min(finite3(applyFog(c, -o.v, length(o.ray))) * E, 60000), 1);
 }

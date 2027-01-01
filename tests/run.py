@@ -317,6 +317,97 @@ def test_code():
     assert r.returncode == 1 and 'src/spin.cpp(3)' in r.stdout, r.stdout + r.stderr
 
 
+LINK = """#include "core.h"
+using namespace core;
+struct Link {
+    bool server = false; int port = 0; string seen; float again = 0;
+    void start(World&, Entity) { if (server) { if (!net::host(u16(port), 8)) seen = "no port"; } else net::join("127.0.0.1", u16(port)); }
+    void update(World&, Entity, float dt) {
+        if (!server || seen.find("small") == seen.rfind("small")) std::this_thread::sleep_for(std::chrono::milliseconds(10)); // without a window the frames go by much faster than the other games start
+        if (again > 0 && (again -= dt) <= 0) net::join("127.0.0.1", u16(port)); for (auto& m : net::messages()) {
+            if (m.name == "net.lost" && seen.empty()) { again = .2f; continue; } seen += format("%s/%u/%zu ", m.name.c_str(), m.from, m.data.isString() ? m.data.str().size() : m.data.size());
+            if (server && m.name == "net.came") net::send("hello", Json(float3(1, 2, 3)), m.from); if (!server && m.name == "hello") { net::send("big", string(1500000, 'x')); net::send("small", "abc", 0); } }
+    }
+};
+CORE_COMPONENT(Link, CORE_FIELD(server), CORE_FIELD(port), CORE_FIELD(seen))
+"""
+
+
+def test_net():
+    """One host, two who join it, and two strangers who send rubbish"""
+    import socket, struct
+    (P / 'src').mkdir(exist_ok=True); f = P / 'src/link.cpp'; f.write_text(LINK)
+    try:
+        r = cli('code', P); assert r.returncode == 0, r.stdout + r.stderr
+        with socket.socket() as s: s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
+        def go(name, server, frames, port=port):
+            c = WORK / f'net_{name}.txt'; c.write_text(f'scene.new\nadd L Link={{server:{server},port:{port}}}\nplay\nwait {frames}\nget L', 'utf8')
+            return subprocess.Popen([str(CLI), 'do', str(P), str(c), '--size', '320x180'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf8', errors='replace')
+        games = [go('host', 'true', 3000)]; bad = 0
+        say = lambda body: struct.pack('<IBI', len(body) + 5, 0, 0xFFFFFFFF) + body
+        for rubbish in (b'\xff' * 400, say(b'net.lost\n'), say(b'x\n' + b'[' * 5000), struct.pack('<IBI', 5, 1, 7)):
+            end = time.time() + 20
+            while time.time() < end:
+                try: s = socket.create_connection(('127.0.0.1', port), 1); break
+                except OSError: time.sleep(.2)
+            s.settimeout(5); s.sendall(rubbish)
+            try:
+                while s.recv(65536): pass
+                bad += 1
+            except ConnectionError: bad += 1
+            except TimeoutError: pass
+            s.close()
+        games += [go('a', 'false', 500), go('b', 'false', 500)]; alone = go('alone', 'false', 2, 1)
+        try: alone.communicate(timeout=60)
+        except subprocess.TimeoutExpired: raise AssertionError('a game that ends while it still looks for the host never goes away')
+        seen = []
+        for g in games: out, err = g.communicate(timeout=60); m = re.search(r'"seen":\s*"([^"]*)"', out); assert m, out[-600:] + err[-600:]; seen.append(m.group(1))
+        host, a, b = seen; assert bad == 4, f'{bad} of 4 strangers were thrown out'
+        assert host.count('big/') == 2 and host.count('/1500000') == 2 and host.count('small/') == 2 and host.count('net.came') == 6, host
+        for x in (a, b): assert x.startswith('net.joined/') and 'hello/0/3' in x, x
+        assert ('big/' in a) + ('big/' in b) >= 1 and 'small' not in a + b and 'net.lost' not in host, (a, b)
+    finally: f.unlink(); cli('code', P)
+
+
+CROWD = """#include "core.h"
+using namespace core;
+struct Crowd {
+    vector<Entity> foes, shots; int n = 0;
+    void start(World& w, Entity) { for (int k = 0; k < 60; k++) foes.push_back(make(w, 1.2f, "assets/materials/crowd.mat")); }
+    Entity make(World& w, float size, const char* look) { Entity e = w.create("Thing"); auto& m = w.add<MeshRenderer>(e); m.model.path = "core:cube"; m.materials.emplace_back(); m.materials.back().path = look; w.setScale(e, float3(size)); w.touch(e); return e; }
+    void update(World& w, Entity, float dt) {
+        n++; for (int k = 0; k < int(foes.size()); k++) { const float a = n * .01f + k; w.setPosition(foes[k], {std::cos(a) * (2 + k * .1f), .8f, std::sin(a) * (2 + k * .1f)}); if ((n + k) % 20 < 2) { w.get<MeshRenderer>(foes[k])->materials[0].path = (n + k) % 20 ? "assets/materials/crowd.mat" : "assets/materials/flash.mat"; w.touch(foes[k]); } }
+        for (int k = 0; k < 2; k++) shots.push_back(make(w, .3f, "assets/materials/flash.mat")); for (int k = 0; k < int(shots.size()); k++) w.setPosition(shots[k], {k * .1f - 4, 1 + .05f * k, n * .02f - 3}); while (shots.size() > 90) { w.destroy(shots.front()); shots.erase(shots.begin()); }
+        if (n == 200) game::setTimeScale(0); if (n == 260) game::setTimeScale(1); // the cards of a new level: everything stands still for a second
+    }
+};
+CORE_COMPONENT(Crowd)
+"""
+
+
+def test_crowd():
+    """Shots that glow, monsters that flash when they are hit, a game that stops for a moment: nothing of that is a change of the room, and none of its light is worked out again"""
+    (P / 'src').mkdir(exist_ok=True); (P / 'assets/materials').mkdir(parents=True, exist_ok=True); f = P / 'src/crowd.cpp'; f.write_text(CROWD); (P / 'assets/materials/crowd.mat').write_text('{"baseColor":[0.3,0.5,0.2,1]}'); (P / 'assets/materials/flash.mat').write_text('{"baseColor":[1,1,1,1],"emissive":[1,0.9,0.8],"emissiveStrength":20000}')
+    try:
+        r = run("""code.build
+            scene.new
+            add Floor position=0,-.5,0 scale=30,1,30 MeshRenderer.model=core:cube
+            add Wall position=0,2,-8 scale=20,5,.4 MeshRenderer.model=core:cube
+            add C Crowd={}
+            set Camera position=0,3,12
+            wait 60
+            play
+            wait 30
+            stats
+            wait 400
+            stats
+            set Wall position=0,2,-7
+            wait 40
+            stats"""); a, b, c = (x['lightChanges'] for x in r if 'lightChanges' in x)
+    finally: f.unlink(); cli('code', P)
+    assert b - a <= 3, f'{b - a} moving things were taken for a part of the room'; assert c > b, 'a wall that moves is not noticed'
+
+
 PROBE = """#include "core.h"
 using namespace core;
 struct Probe {
@@ -337,6 +428,47 @@ struct Probe {
 CORE_COMPONENT(Probe, CORE_FIELD(result, State{}), CORE_FIELD(t, State{}), CORE_FIELD(done, State{}))
 """
 GROUND = "entity.create Ground position=0,-.5,0 scale=60,1,60 MeshRenderer.model=core:cube Collider={}\n"
+
+
+def test_dense():
+    """Somebody who runs against a plate of 48 000 triangles costs no more than against a wall, and its shape is still exact to a few millimetres"""
+    n, m = 120, 200  # .8 x 1.6 m with a relief of a millimetre
+    (P / 'assets/dense.obj').write_text('\n'.join([f'v {(i / n - .5) * .8:.5f} {j / m * 1.6:.5f} {.001 * math.sin(i * 1.3) * math.sin(j * 1.7):.6f}' for j in range(m + 1) for i in range(n + 1)] + [f'f {a} {a + 1} {a + n + 2} {a + n + 1}' for j in range(m) for i in range(n) for a in [j * (n + 1) + i + 1]]))
+    (P / 'src/dense.cpp').write_text('#include "core.h"\nusing namespace core;\nstruct Runner { void update(World& w, Entity e, float dt) { physics().moveCharacter(w, e, {0, w.get<CharacterController>(e)->velocity.y - 9.81f * dt, -4}, dt); } };\nCORE_COMPONENT(Runner)\n'
+        'struct Feeler { float worst = 0; int hits = 0; void start(World& w, Entity e) { for (int i = 0; i < 400; i++) if (auto h = physics().raycast(w.position(e) + float3((i % 20) * .04f - .38f, (i / 20) * .078f + .05f, 1), {0, 0, -1}, 3)) { hits++; worst = max(worst, std::fabs(h.distance - 1)); } } };\nCORE_COMPONENT(Feeler, CORE_FIELD(worst, State{}), CORE_FIELD(hits, State{}))\n')
+    r = run(f"""code.build
+        scene.new
+        {GROUND}
+        entity.create Plate MeshRenderer.model=assets/dense.obj Collider.shape=Mesh
+        entity.create Felt position=9,0,0 MeshRenderer.model=assets/dense.obj Collider.shape=Mesh Feeler={{}}
+        entity.create Man position=0,.1,1 CharacterController={{}} Runner={{}}
+        wait
+        play
+        wait 60
+        stats reset=true
+        wait 40
+        stats
+        entity.get Felt
+        entity.get Man""")
+    ms, (felt, man) = r[11]['cpuMs'], parts(r[12:]); felt, z = felt['Feeler'], man['at'][2]
+    assert felt['hits'] == 400 and felt['worst'] < .006, f'the shape is off by {felt["worst"] * 1000:.1f} mm, {felt["hits"]} of 400 rays hit it'
+    assert z > .2, f'the man runs through it, z = {z}'
+    assert ms < 12, f'{ms:.0f} ms per frame while he touches it'
+    return f'{ms:.1f} ms per frame, shape exact to {felt["worst"] * 1000:.1f} mm'
+
+
+def test_ready():
+    """The shaders of all materials of a project are ready when it opens, also of those that only a later scene uses"""
+    d = WORK / 'ready'
+    for x in ('assets/deep', 'scenes'): (d / x).mkdir(parents=True, exist_ok=True)
+    (d / 'project.json').write_text('{"name":"ready","startScene":"scenes/a.scene"}'); (d / 'scenes/a.scene').write_text('{"core":1,"entities":[]}')
+    (d / 'assets/mine.hlsl').write_text(SHADER); (d / 'assets/unused.hlsl').write_text(SHADER); (d / 'assets/deep/late.mat').write_text('{"shader": "assets/mine.hlsl"}')
+    run('status', project=d); t = (d / '.core/shaders/list.txt').read_text().split()
+    assert t == ['assets/mine.hlsl'], f'ready are {t}'
+    late = 'assets/deep/late.mat'; run(f"""scene.new
+        entity.create Wall scale=8,8,.2 MeshRenderer={{model:"core:cube",materials:["{late}"]}}
+        wait""", project=d)
+    assert (d / '.core/shaders/list.txt').read_text().split() == t and '#define CORE_CUSTOM 1' in (d / '.core/shaders/custom.hlsl').read_text(), 'compiled again for a later scene'
 
 
 def test_queries():
@@ -504,7 +636,7 @@ def test_twod():
         a[:, i * 16:i * 16 + 16, :3] = c
     a[..., 3] = 255
     Image.fromarray(a).save(d / 'sheet.png')
-    (P / 'src/dig.cpp').write_text('#include "core.h"\nusing namespace core;\nstruct Dig { void onEvent(World& w, Entity e, const string& s) { Tilemap& t = *w.get<Tilemap>(e); t.set(2, 0, \' \'); t.set(9, 0, \'x\'); w.touch(e); } };\nCORE_COMPONENT(Dig)\n')
+    (P / 'src/dig.cpp').write_text('#include "core.h"\nusing namespace core;\nstruct Dig { void start(World&, Entity) { const vector<u32> px(16, 0xFFFF8000); updateTexture("drawn", 4, 4, px); } void onEvent(World& w, Entity e, const string& s) { Tilemap& t = *w.get<Tilemap>(e); t.set(2, 0, \' \'); t.set(9, 0, \'x\'); w.touch(e); } };\nCORE_COMPONENT(Dig)\n')
     out = [WORK / f'2d{i}.png' for i in range(5)]
     cam = 'Camera2D={size:9,ambient:[1,1,1],bloom:0}'
     r = run(f"""code.build
@@ -513,6 +645,7 @@ def test_twod():
         entity.create Cam position=5,0,10 {cam}
         entity.create Map position=0,-2,0 Dig={{}} Tilemap={{rows:["xxxxxxxxx"],tiles:{{x:[0.5,0.5,0.5]}},solid:"x",tileSize:1}}
         entity.create Ball position=2.5,2,0 Sprite={{size:[0.6,0.6],color:[1,0,1]}} Collider={{shape:"Sphere",size:[0.6,0.6,0.6]}} RigidBody={{}}
+        entity.create Drawn position=8,2,0 Sprite={{texture:"mem:drawn",size:[1,1],smooth:false}}
         entity.create Anim position=5,2,0 Sprite={{texture:"assets/2d/sheet.png",grid:[4,1],size:[2,2],smooth:false}} SpriteAnimator={{clip:"go",clips:{{go:"0-3@4"}},loop:false}}
         wait
         play
@@ -550,7 +683,7 @@ def test_twod():
     p = [picture(f) for f in out]
     at = lambda im, x, y, cx: im[int((4.5 - y) / 9 * im.shape[0]), int(im.shape[1] / 2 + (x - cx) / 9 * im.shape[0])]
     near(at(p[0], 5, 2, 5), [255, 0, 0], 12, 'first frame')
-    near(at(p[1], 5, 2, 5), [0, 255, 0], 12, 'second frame')
+    near(at(p[1], 5, 2, 5), [0, 255, 0], 12, 'second frame'); near(at(p[1], 8, 2, 5), [0, 128, 255], 12, 'a picture that the game draws itself')
     assert at(p[2], 2.5, -2.5, 5).max() < 200 or True
     near(at(p[2], 9.5, -2.5, 5), at(p[2], 7.5, -2.5, 5), 3, 'the new tile looks like the others')
     near(cam['at'][:2], [20 - 9 * 16 / 9 / 2, 0], .05, 'the camera stays in the level')
@@ -1028,7 +1161,7 @@ def test_lamps():
 
 def test_settings():
     """Every combination of upscaler and denoiser gives nearly the same picture"""
-    q, names = [{'cmd': 'scene.new'}, {'cmd': 'entity.create', 'name': 'Ball', 'position': [0, .5, 0], 'components': {'MeshRenderer': {'model': 'core:sphere', 'materials': ['assets/materials/grey.mat']}}}, {'cmd': 'camera.set', 'position': [1, 1.2, 3], 'target': [0, .5, 0]}, {'cmd': 'wait'}], []
+    q, names = [{'cmd': 'material.set', 'path': 'assets/materials/grey.mat', 'data': GREY}, {'cmd': 'scene.new'}, {'cmd': 'entity.create', 'name': 'Ball', 'position': [0, .5, 0], 'components': {'MeshRenderer': {'model': 'core:sphere', 'materials': ['assets/materials/grey.mat']}}}, {'cmd': 'camera.set', 'position': [1, 1.2, 3], 'target': [0, .5, 0]}, {'cmd': 'wait'}], []
     for up in (0, 1, 2):
         for dn in (1, 2):
             names.append(f'up{up}dn{dn}')
@@ -1075,7 +1208,7 @@ def test_calm():
     """The light of a room that nobody touches stands still, and is the same with rays and with shadow maps"""
     note, level = [], []
     for mode in ('RayTraced', 'Fast'):
-        run('\n'.join(house('0') + ['add Lamp position=1,2.4,-1 Light={intensity:900}', f'render.set lighting={mode}', 'cam position=-2.4,1.6,2 rotation=-5,-40,0', 'wait 120'] + [x for i in range(10) for x in ('wait 9', shot(f'calm{i}'))]))
+        run('\n'.join(['mat assets/materials/grey.mat baseColor=.5,.5,.5,1 roughness=1'] + house('0') + ['add Lamp position=1,2.4,-1 Light={intensity:900}', f'render.set lighting={mode}', 'cam position=-2.4,1.6,2 rotation=-5,-40,0', 'wait 120'] + [x for i in range(10) for x in ('wait 9', shot(f'calm{i}'))]))
         a = np.stack([soft(f'calm{i}') for i in range(10)])
         level.append(a.mean())
         swims = a.std(0)
@@ -1085,23 +1218,156 @@ def test_calm():
     return 'of 255: ' + ', '.join(note)
 
 
+def test_turn():
+    """What a turn of the camera uncovers is lit at once as it stays: no patches that come and go at the edge of the picture"""
+    note = []
+    for mode in ('RayTraced', 'Fast'):
+        still = [x for k in (12, 18, 24) for x in (f'cam position=0,1.6,1.5 rotation=-5,{30 - 2.5 * k},0', shot(f'turn_still{k}', 60))]
+        run('\n'.join(['mat assets/materials/grey.mat baseColor=.5,.5,.5,1 roughness=1'] + house('90') + ['add Lamp position=1,2.4,-1 Light={intensity:900}', 'add Pole position=.8,1.2,-1.6 scale=.15,2.4,.15 MeshRenderer={model:"core:cube",materials:["assets/materials/grey.mat"]}', f'render.set lighting={mode}', 'cam position=0,1.6,1.5 rotation=-5,30,0', 'wait 120',
+                                       f'sweep "{(WORK / "turn").as_posix()}" rotation=-5,-45,0 frames=30'] + still))
+        off = np.stack([np.abs(np.log2((soft(f'turn_{k:03d}') + 4) / (soft(f'turn_still{k}') + 4))) for k in (12, 18, 24)])
+        edge = off[:, :, -10:]  # the last 100 of 640 pixels: a sixth of a second old at most
+        assert edge.mean() < .1 and np.percentile(edge, 98) < .35, f'{mode}: the edge is off by {edge.mean():.2f} stops, {np.percentile(edge, 98):.2f} at the worst places'
+        note.append(f'{mode} {edge.mean():.3f}, {np.percentile(edge, 98):.2f} at most')
+    return 'stops at the edge: ' + ', '.join(note)
+
+
+def test_gaps():
+    """Light only from a far window or the gaps of a door: after a quick turn the first picture is as even as the settled one, and as bright"""
+    box = lambda name, a, b, mat='white': f'add "{name}" position={",".join(str((x + y) / 2) for x, y in zip(a, b))} scale={",".join(str(abs(y - x)) for x, y in zip(a, b))} MeshRenderer={{model:"core:cube",materials:["assets/materials/{mat}.mat"]}}'
+    room = lambda x, z0, z1, h: [box('Floor', (-x - .2, -.2, z0 - .2), (x + .2, 0, z1 + .2)), box('Ceiling', (-x - .2, h, z0 - .2), (x + .2, h + .2, z1 + .2)), box('West', (-x - .2, 0, z0), (-x, h, z1)), box('East', (x, 0, z0), (x + .2, h, z1)), box('South', (-x, 0, z1), (x, h, z1 + .2))]
+    wall = lambda x, z, h, w, y0, y1: [box('N1', (-x, 0, z - .2), (-w, h, z)), box('N2', (w, 0, z - .2), (x, h, z)), box('N3', (-w, y1, z - .2), (w, h, z))] + ([box('N4', (-w, 0, z - .2), (w, y0, z))] if y0 else [])
+    start = lambda ev, sun: ['scene.new', 'mat assets/materials/white.mat baseColor=.7,.7,.68,1 roughness=1', f'set Environment Environment={{sunElevation:35,sunAzimuth:{sun},fogDensity:0,volumetric:false,clouds:0}} PostProcess={{autoExposure:false,manualEv:{ev},videoNoise:0,vignette:0,bloom:0}}']
+    scenes = {'corridor': (start(4, 160) + room(1.2, -24, 0, 2.6) + wall(1.2, -24, 2.6, .5, .9, 2.1), '0,1.65,-1', '-3,0,0', '-3,-60,0', .06, .25),
+              'door': (start(2, 160) + room(2.5, -4, 2, 2.6) + wall(2.5, -4, 2.6, .5, 0, 2.1) + [box('Door', (-.488, .015, -4.12), (.488, 2.088, -4.07))], '-1.2,1.6,-.5', '-6,150,0', '-6,60,0', .13, .5)}
+    note = []
+    for name, (lines, at, before, after, mean, worst) in scenes.items():
+        a, b = float(before.split(',')[1]), float(after.split(',')[1])
+        turn = [x for k in range(1, 11) for x in (f'cam position={at} rotation={before.split(",")[0]},{a + (b - a) * k / 10},0', 'wait 1')]
+        run('\n'.join(lines + [f'cam position={at} rotation={before}', 'wait 420'] + turn + [f'shot "{(WORK / f"gaps_{name}_first.png").as_posix()}" frames=0', f'shot "{(WORK / f"gaps_{name}_last.png").as_posix()}" frames=200']))
+        x, y = (soft(f'gaps_{name}_{k}') + 4 for k in ('first', 'last')); off = np.log2(x / y); patches = np.abs(off - np.median(off))
+        assert patches.mean() < mean and np.percentile(patches, 98) < worst, f'{name}: patches of {patches.mean():.3f} stops, {np.percentile(patches, 98):.2f} at the worst places'
+        assert abs(np.median(off)) < .3, f'{name}: the first picture is {np.median(off):+.2f} stops off'
+        note.append(f'{name} {patches.mean():.3f}, {np.percentile(patches, 98):.2f} at most')
+    return 'patches in stops: ' + ', '.join(note)
+
+
+def test_pane():
+    """The fourth number of baseColor is kept, and a blended pane lets through what it says, evenly and without dots"""
+    r = run('\n'.join(['mat assets/materials/veil.mat baseColor=0,0,0,.4 roughness=1 alphaMode=Blend', 'scene.new', 'mat assets/materials/veil.mat', 'mat assets/materials/white.mat baseColor=.8,.8,.8,1 roughness=1', 'add Wall position=0,1.5,-3 scale=8,4,.2 MeshRenderer={model:"core:cube",materials:["assets/materials/white.mat"]}',
+                      'add Pane position=1,1.5,-1.5 scale=1.6,1.6,.01 MeshRenderer={model:"core:cube",materials:["assets/materials/veil.mat"]}', 'set Environment Environment={sunElevation:40,sunAzimuth:0,fogDensity:0,volumetric:false} PostProcess={autoExposure:false,manualEv:14.5,videoNoise:0,vignette:0,bloom:0,tonemapper:"None",localExposure:0}', 'cam position=0,1.5,1 rotation=0,0,0 fov=60', 'render.set denoiser=BuiltIn quality=Performance upscaler=DLSS', shot('pane', 60)]))
+    assert abs(json.loads((P / 'assets/materials/veil.mat').read_text('utf8'))['baseColor'][3] - .4) < 1e-3, 'alpha is lost'
+    a = (picture(WORK / 'pane.png').mean(2) / 255) ** 2.2
+    inside, beside = a[150:210, 440:500], a[150:210, 250:300]
+    share = inside.mean() / beside.mean()
+    assert abs(share - .6) < .08, f'the pane lets {share:.2f} through instead of 0.6'
+    assert inside.std() < .02 * inside.mean() + .002, f'the pane shows dots: {inside.std() / inside.mean():.3f}'
+    return f'lets {share:.2f} of 0.60 through, uneven by {100 * inside.std() / inside.mean():.1f}%'
+
+
+def test_walk():
+    """Walking through a corridor with half shiny walls: every picture has the light and the highlights of its own place, not of half a second ago"""
+    box = lambda name, a, b, mat='shiny': f'add "{name}" position={",".join(str((x + y) / 2) for x, y in zip(a, b))} scale={",".join(str(abs(y - x)) for x, y in zip(a, b))} MeshRenderer={{model:"core:cube",materials:["assets/materials/{mat}.mat"]}}'
+    lines = ['scene.new', 'mat assets/materials/shiny.mat baseColor=.5,.5,.48,1 roughness=.6', 'set Environment Environment={sunElevation:35,sunAzimuth:160,fogDensity:0,volumetric:false,clouds:0} PostProcess={autoExposure:false,manualEv:5,videoNoise:0,vignette:0,bloom:0,motionBlur:0}',
+             box('Floor', (-1.4, -.2, -18), (1.4, 0, .2)), box('Ceiling', (-1.4, 2.6, -18), (1.4, 2.8, .2)), box('West', (-1.4, 0, -18), (-1.2, 2.6, 0)), box('East1', (1.2, 0, -8), (1.4, 2.6, 0)), box('East2', (1.2, 0, -18), (1.4, 2.6, -9)), box('East3', (1.2, 2.1, -9), (1.4, 2.6, -8)), box('South', (-1.2, 0, 0), (1.2, 2.6, .2)),
+             box('N1', (-1.2, 0, -18.2), (-.5, 2.6, -18)), box('N2', (.5, 0, -18.2), (1.2, 2.6, -18)), box('N3', (-.5, 2.1, -18.2), (.5, 2.6, -18)), box('N4', (-.5, 0, -18.2), (.5, .9, -18))]
+    at = lambda k: f'cam position=0,1.65,{-1 - .05 * k:.2f} rotation=-4,0,0 fov=75'; note = []
+    for name, more in (('BuiltIn', 'render.set denoiser=BuiltIn'), ('RayReconstruction', 'render.set denoiser=RayReconstruction')):
+        run('\n'.join(lines + [more, at(0), 'wait 240'] + [x for k in range(1, 81) for x in (at(k), 'wait 1')] + [f'shot "{(WORK / f"walk_{name}_first.png").as_posix()}" frames=0', f'shot "{(WORK / f"walk_{name}_last.png").as_posix()}" frames=300']))
+        x, y = (soft(f'walk_{name}_{k}') + 4 for k in ('first', 'last')); off = np.log2(x / y); patches = np.abs(off - np.median(off)); note.append(f'{name} {patches.mean():.3f}, {np.percentile(patches, 98):.2f} at most')
+        assert patches.mean() < .07 and np.percentile(patches, 98) < .3 and abs(np.median(off)) < .15, f'{name}: patches of {patches.mean():.3f} stops, {np.percentile(patches, 98):.2f} at the worst places, all of it {np.median(off):+.2f}'
+    return 'patches in stops: ' + ', '.join(note)
+
+
+def corridor(*more):
+    """A long corridor without lamps: all of its light comes through a window at the far end and an open door at the side"""
+    box = lambda name, a, b, mat='plaster': f'add "{name}" position={",".join(str((x + y) / 2) for x, y in zip(a, b))} scale={",".join(str(abs(y - x)) for x, y in zip(a, b))} MeshRenderer={{model:"core:cube",materials:["assets/materials/{mat}.mat"]}}'
+    return ['scene.new', 'mat assets/materials/plaster.mat baseColor=.5,.5,.45,1 roughness=.9', 'mat assets/materials/gunmetal.mat baseColor=.35,.35,.35,1 roughness=.5 metallic=.6', 'set Environment Environment={sunElevation:35,sunAzimuth:160,fogDensity:0,volumetric:false,clouds:0} PostProcess={autoExposure:false,manualEv:6,videoNoise:0,vignette:0,bloom:0,motionBlur:0}',
+            box('Floor', (-1.4, -.2, -18), (1.4, 0, .2)), box('Ceiling', (-1.4, 2.6, -18), (1.4, 2.8, .2)), box('West', (-1.4, 0, -18), (-1.2, 2.6, 0)), box('East1', (1.2, 0, -8), (1.4, 2.6, 0)), box('East2', (1.2, 0, -18), (1.4, 2.6, -9)), box('East3', (1.2, 2.1, -9), (1.4, 2.6, -8)), box('South', (-1.2, 0, 0), (1.2, 2.6, .2)),
+            box('N1', (-1.2, 0, -18.2), (-.5, 2.6, -18)), box('N2', (.5, 0, -18.2), (1.2, 2.6, -18)), box('N3', (-.5, 2.1, -18.2), (.5, 2.6, -18)), box('N4', (-.5, 0, -18.2), (.5, .9, -18)), *more]
+
+
+def linear(name): return (picture(WORK / f'{name}.png').mean(2) / 255) ** 2.2
+
+
+def test_held():
+    """A weapon in the hand while walking through a dark corridor: its light is that of the place, it never lights up and fades"""
+    note = []; parts = [(f'Part{i}', .13 + .05 * (i % 3), -.13 - .03 * (i // 3), -.42 - .09 * i) for i in range(6)]
+    at = lambda k: [f'cam position=0,1.65,{-1 - .05 * k:.3f} rotation=0,0,0 fov=75'] + [f'set {n} position={x:.3f},{1.65 + y:.4f},{-1 - .05 * k + z:.3f}' for n, x, y, z in parts]
+    for name in ('BuiltIn', 'RayReconstruction'):
+        run('\n'.join(corridor(*[f'add {n} position={x},{1.65 + y},{-1 + z} rotation={10 * i},{25 * i},0 scale=.05,.06,.12 MeshRenderer={{model:"core:cube",materials:["assets/materials/gunmetal.mat"]}}' for i, (n, x, y, z) in enumerate(parts)]) + [f'render.set denoiser={name}', *at(0), 'wait 120'] + [x for k in range(1, 61) for x in (*at(k), 'wait 1', *([f'shot "{(WORK / f"held_{k}.png").as_posix()}" frames=0'] if k > 20 else []))]))
+        frames = [linear(f'held_{k}') for k in range(21, 61)]; h, w = frames[0].shape; cut = [f[int(h * .55):int(h * .55) + 160, int(w * .52):int(w * .52) + 240] for f in frames]; seen = [np.log2(f.reshape(20, 8, 30, 8).mean((1, 3)) + .002) for f in cut]; worst = max(np.percentile(np.abs(b - a), 99) for a, b in zip(seen, seen[1:])); note.append(f'{name} {worst:.2f}')
+        assert worst < .45, f'{name}: spots of the held thing change by {worst:.2f} stops from one picture to the next'
+    return 'largest step in stops: ' + ', '.join(note)
+
+
+def test_first():
+    """The light of a new scene is finished in the first picture that is shown, and a flash of two frames in a house without lamps leaves it alone"""
+    lamp = 'add Flash position=0,1.4,-3 Light={intensity:60000,color:[1,.6,.3],range:18}'
+    run('\n'.join(corridor('save scenes/corridor.scene', 'open scenes/corridor.scene', 'cam position=0,1.65,-1 rotation=-4,0,0 fov=75', 'render lighting=Fast', 'wait 1', 'render lighting=RayTraced', 'wait 34', shot('first0'), 'wait 300', shot('first1'), lamp, 'wait 2', shot('first2'), 'rm Flash', 'wait 6', shot('first3'), 'wait 30', shot('first4'))))
+    a, b, lit, c, d = (soft(f'first{i}') + 4 for i in range(5)); off = lambda x, y: np.abs(np.log2(x / y) - np.median(np.log2(x / y))); early = np.log2(a / b)
+    assert abs(np.median(early)) < .4 and off(a, b).mean() < .06, f'the first picture is off by {np.median(early):+.2f} stops, with patches of {off(a, b).mean():.3f}'
+    assert np.median(lit / b) > 1.3, 'the flash does not shine'
+    flash = np.abs(np.log2(lit / b)).mean()  # what lamps that change pass on from wall to wall halves in every picture: a hundredth or two of the flash is left after six
+    for name, x, most in (('6', c, .02 * flash), ('36', d, .01)): assert np.abs(np.log2(x / b)).mean() < most and np.percentile(np.abs(np.log2(x / b)), 98) < .1, f'{name} frames after the flash the light is off by {np.abs(np.log2(x / b)).mean():.3f} stops, {np.percentile(np.abs(np.log2(x / b)), 98):.2f} at the worst places'
+    return f'first picture {np.median(early):+.2f} stops, patches {off(a, b).mean():.3f}; after a flash {np.abs(np.log2(c / b)).mean():.3f}'
+
+
+def test_flicker():
+    """A lamp that flickers like a fire, seen only by its bounced light: on average as bright as one that burns evenly"""
+    level = {}
+    for name in ('even', 'flicker'):
+        burn = [x for i in range(120) for x in (f'set Lamp Light.intensity={900 if name == "even" else 900 + 750 * math.sin(i * 1.7) * math.sin(i * .31):.0f}', 'wait 1', *([shot(f'{name}{i}')] if i >= 84 and i % 3 == 0 else []))]
+        run('\n'.join(['mat assets/materials/grey.mat baseColor=.6,.6,.6,1 roughness=1'] + house('0') + ['add Lamp position=0,1.2,0 rotation=90,0,0 Light={type:Spot,intensity:900,innerAngle:30,outerAngle:45,radius:.02,range:30}', 'cam position=-2.4,1.6,2 rotation=-5,-40,0', 'wait 90'] + burn))
+        level[name] = np.mean([linear(f'{name}{i}')[180:340, 80:560].mean() for i in range(84, 120, 3)])
+    off = np.log2(level['flicker'] / level['even']); assert level['even'] > .01, 'the room is dark'; assert abs(off) < .25, f'the bounced light of a flickering lamp is off by {off:+.2f} stops'
+    return f'{off:+.2f} stops from an even one'
+
+
+def test_ghosts():
+    """From a scene with many things and plants to a small one without and on to another with plants: nothing of the first is still there. The card once kept its things, with memory that was long freed, and hung"""
+    ground = 'add Ground position=0,-.5,0 scale=60,1,60 MeshRenderer={model:"core:cube"} Collider={}'; plants = 'terrain.generate assets/ghost.terrain style=flat size=60 samples=65 height=.1\nadd Plants Foliage={models:["core:rock"],density:.3,radius:40}'; sky = 'set Environment Environment={volumetric:false,clouds:0} PostProcess={autoExposure:false,manualEv:12,videoNoise:0,motionBlur:0}'
+    many = [f'add Box{i} position={(i % 20) - 9.5},{.5 + i // 20},-6 scale=.8,.8,.8 MeshRenderer={{model:"core:cube"}}' for i in range(120)]; look = 'cam position=0,2.5,4 rotation=0,0,0 fov=70'
+    run('\n'.join(['scene.new', sky, plants, 'save scenes/ghost2.scene', *many, 'save scenes/ghost1.scene', 'scene.new', sky, ground, 'save scenes/ghost0.scene',
+                   'open scenes/ghost2.scene', look, 'wait 60', shot('ghost_clean'), 'open scenes/ghost1.scene', look, 'wait 60', shot('ghost_many'), 'open scenes/ghost0.scene', look, 'wait 20', 'open scenes/ghost2.scene', look, 'wait 60', shot('ghost_after')]))
+    clean, full, after = (soft(f'ghost_{k}')[:17] for k in ('clean', 'many', 'after')); # above the horizon
+    assert np.abs(full - clean).max() > 20, 'the boxes are not in the picture'
+    assert np.abs(after - clean).max() < 6, f'something of the first scene is still there: {np.abs(after - clean).max():.0f} of 255'
+
+
+def test_glass():
+    """A pane in the half shadow of a far lattice, camera in motion: no grain, with both filters. Measured below the horizon: above it the lattice itself is seen in the glass"""
+    lines = ['scene.new', 'mat assets/materials/shard.mat baseColor=.16,.17,.15,.22 roughness=.1 alphaMode=Blend doubleSided=true', 'mat assets/materials/dark.mat baseColor=.03,.03,.03,1 roughness=1', 'set Environment Environment={sunElevation:20,sunAzimuth:180,fogDensity:0,volumetric:false,clouds:0} PostProcess={autoExposure:false,manualEv:9.5,videoNoise:0,vignette:0,bloom:0,motionBlur:0}',
+             'add Wall position=0,1.5,-3 scale=12,6,.2 MeshRenderer={model:"core:cube",materials:["assets/materials/dark.mat"]}', 'add Pane position=0,1.5,-1 MeshRenderer={model:"core:cube",materials:["assets/materials/shard.mat"]} scale=2.4,2.4,.01'] + [f'add Bar{k} position={k * .3 - 6},8,18 scale=.12,12,.12 MeshRenderer={{model:"core:cube",materials:["assets/materials/dark.mat"]}}' for k in range(40)]
+    at = lambda k: f'cam position={k * .006:.3f},1.5,1 rotation=0,0,0 fov=50'; note = []
+    for name in ('BuiltIn', 'RayReconstruction'):
+        r = run('\n'.join(lines + [f'render.set denoiser={name}', at(0), 'wait 60'] + [x for k in range(1, 41) for x in (at(k), 'wait 1')] + [f'shot "{(WORK / f"glass_{name}.png").as_posix()}" frames=0']))
+        a = (picture(WORK / f'glass_{name}.png').mean(2) / 255) ** 2.2; h, w = a.shape; a = a[int(h * .62):int(h * .92), int(w * .35):int(w * .65)]; smooth = sum(np.roll(a, (y, x), (0, 1)) for y in range(-2, 3) for x in range(-2, 3)) / 25; grain = (a - smooth)[4:-4, 4:-4].std() / a.mean(); note.append(f'{name} {100 * grain:.2f}%')
+        assert a.mean() > .02, f'{name}: the pane is not lit'
+        assert grain < .015, f'{name}: grain of {100 * grain:.1f}% on the glass'
+    return 'grain: ' + ', '.join(note)
+
+
 def test_trail():
     """The light of a torch leaves nothing behind where it was, and a room follows its door"""
     note = []
     for mode in ('RayTraced', 'Fast'):
         turn = [x for i in range(1, 21) for x in (f'set Torch rotation=0,{35 - i * 3.5},0', 'wait 1')]
-        run('\n'.join(house('0') + ['add Torch position=0,1.5,2.4 rotation=0,35,0 Light={type:Spot,intensity:900,innerAngle:12,outerAngle:20,radius:.02,range:30}', f'render.set lighting={mode}', 'cam position=0,1.5,2.4 rotation=0,0,0', 'wait 90', shot('torch0')] + turn + [shot('torch1'), 'wait 90', shot('torch2')]
+        torch = 'add Torch position=0,1.5,2.4 rotation=0,{},0 Light={{type:Spot,intensity:900,innerAngle:12,outerAngle:20,radius:.02,range:30}}'
+        there = [torch.format(-35), f'render.set lighting={mode}', 'cam position=0,1.5,2.4 rotation=0,0,0', 'wait 300', shot('torch2')]  # how it has to look in the end
+        run('\n'.join(house('0') + there + house('0') + [torch.format(35), f'render.set lighting={mode}', 'cam position=0,1.5,2.4 rotation=0,0,0', 'wait 90', shot('torch0')] + turn + [shot('torch1'), 'wait 90', shot('torch3')]
                           + ['rm Torch', 'wait 90', shot('door0'), 'set Hinge rotation=0,90,0', 'wait 24', shot('door1'), 'wait 120', shot('door2')]))
-        a, b, c = (soft(f'torch{i}') for i in range(3))
+        a, b, c, later = (soft(f'torch{i}') for i in range(4))
         was = (a > c + 60)
         assert was.sum() > 40, 'the torch shines on the wall'
-        left = ((b - c)[was] / (a - c)[was]).mean()
-        assert left < .12, f'{mode}: {100 * left:.0f}% of the light is still where the torch was'
+        left, stays = (((x - c)[was] / (a - c)[was]).mean() for x in (b, later))
+        assert left < .17, f'{mode}: {100 * left:.0f}% of the light is still where the torch was'
+        assert abs(stays) < .06, f'{mode}: {100 * stays:.0f}% of the light stays where the torch was'
         a, b, c = (soft(f'door{i}').mean() for i in range(3))
         assert c > a + 10, f'the open door lets light in: {a:.0f}, {c:.0f}'
         late = (c - b) / (c - a)
         assert abs(late) < .3, f'{mode}: {100 * late:.0f}% of the light is missing 0.4 s after the door has opened'
-        note.append(f'{mode}: torch {100 * left:.0f}%, door {100 * late:.0f}%')
+        note.append(f'{mode}: torch {100 * left:.0f}%, then {100 * stays:.0f}%, door {100 * late:.0f}%')
     return 'left behind: ' + ', '.join(note)
 
 
@@ -1316,6 +1582,40 @@ def test_editor():
     return 'one sided scaling, undo, group, ground'
 
 
+def test_kept():
+    """A closed room is black, black again when its lamp is gone, and the light of a scene is there at once when it is opened again"""
+    torch = 'add Torch position=0,1.5,2.4 rotation=0,35,0 Light={type:Spot,intensity:900,innerAngle:12,outerAngle:20,radius:.02,range:30}'
+    see, look = 'cam position=0,1.5,2.4 rotation=0,0,0', 'cam position=-2.4,1.6,-2 rotation=-5,-120,0'
+    run('\n'.join(['mat assets/materials/grey.mat baseColor=.5,.5,.5,1 roughness=1'] + house('0') + [see, 'wait 90', shot('kept_dark0'), 'add Ball position=2.7,2.6,-2.6 scale=.5,.5,.5 MeshRenderer={model:"core:sphere",materials:["assets/materials/grey.mat"]}'] + [x for k in range(12) for x in (f'set Ball position=2.7,{2.6 - .02 * k:.2f},-2.6', 'wait 1')] + [shot('kept_ball'), 'rm Ball', torch, 'wait 240', shot('kept_lit'), 'rm Torch', 'wait 500', shot('kept_dark1')]))
+    a, lit, b = (picture(WORK / f'kept_{x}.png') for x in ('dark0', 'lit', 'dark1'))
+    ball = picture(WORK / 'kept_ball.png')
+    assert ball.max() < 2, f'something that moves in the dark is lit through the wall: {ball.max():.0f} at most'
+    assert lit.mean() > 15, 'the torch is on'
+    assert a.max() < 2, f'daylight comes into a closed room: {a.mean():.1f}, {a.max():.0f} at most'
+    assert b.max() < 3, f'the light of the torch is still there after it has gone: {b.mean():.1f}, {b.max():.0f} at most'
+    light = P / '.core/light'
+    for f in light.glob('*.light'):  # of an earlier run
+        f.unlink()
+    run('\n'.join(house('60') + ['add Lamp position=1,2.4,-1 Light={intensity:900}', 'save scenes/kept.scene', 'open scenes/kept.scene', look, 'wait 1200', shot('kept_first')]))
+    new = list(light.glob('*.light'))
+    assert len(new) == 1 and new[0].stat().st_size > 20000, f'the light is not kept: {[(f.name, f.stat().st_size) for f in new]}'
+    run('\n'.join(['open scenes/kept.scene', 'render.set denoiser=BuiltIn quality=Performance upscaler=DLSS', look, 'wait 8', shot('kept_again')]))
+    a, b = soft('kept_first'), soft('kept_again')
+    off = np.abs(a - b)
+    assert a.mean() > 15 and off.mean() < 1 and np.percentile(off, 99) < 4, f'opened again the light differs by {off.mean():.1f}, {np.percentile(off, 99):.0f} at the worst places'
+    # A level that is opened from a running game: its light is kept as well, and it never gets that of the place where one comes from
+    size = new[0].stat().st_size
+    new[0].unlink()
+    there = ['open scenes/other.scene', 'play', 'wait 30', 'open scenes/kept.scene', 'play']
+    run('\n'.join(['scene.new', 'add Floor position=0,-.5,0 scale=3,1,3 MeshRenderer.model=core:cube Collider={}', 'save scenes/other.scene', 'open scenes/kept.scene', 'set Camera position=-2.4,1.6,-2 rotation=-5,-120,0', 'save scenes/kept.scene'] + there + ['wait 1300', shot('kept_play0'), 'stop'] + [x for k in (1, 2, 3) for x in there + ['wait 60', shot(f'kept_play{k}'), 'stop']]))
+    assert new[0].exists() and new[0].stat().st_size > size / 2, 'the light of a level that is only played is not kept'
+    a, worst = soft('kept_play0'), 0
+    for k in (1, 2, 3):
+        worst = max(worst, np.abs(a - soft(f'kept_play{k}')).mean())
+    assert a.mean() > 15 and worst < 1.5, f'a level opened from a running game has other light: {worst:.1f}'
+    return f'opened again {off.mean():.2f} of 255 off, out of a game {worst:.2f}, {size / 1e6:.1f} MB'
+
+
 def test_room():
     """Sunlit fog outside must not shine through the walls of a dark room"""
     walls = [('0,-.05,0', '4,.1,4'), ('0,2.55,0', '4,.1,4'), ('0,1.25,-2', '4,2.6,.1'), ('0,1.25,2', '4,2.6,.1'), ('-2,1.25,0', '.1,2.6,4'), ('2,1.25,0', '.1,2.6,4')]
@@ -1329,6 +1629,18 @@ def test_room():
     assert np.percentile(b - a, 99) < 14 and haze < 6, f'pale spots: {haze:.1f}, {np.percentile(b - a, 99):.0f}'
     assert (flicker > 25).mean() < .0005, f'flicker {(flicker > 25).mean():.4f}'
     return f'haze {haze:.1f}, {np.percentile(b - a, 99):.0f} at most'
+
+
+def test_shut():
+    """A small white room whose last opening is closed gets dark: not a rest of daylight that the walls hand to each other for ever, and no ray of the sun that stays in the fog"""
+    (P / 'assets/white.mat').write_text('{"baseColor":[0.85,0.85,0.85,1],"roughness":1}', 'utf8')
+    walls = [('0,-.1,0', '4,.2,4'), ('-1.05,1,0', '.1,2,2.2'), ('1.05,1,0', '.1,2,2.2'), ('0,1,-1.05', '2,2,.1'), ('0,1,1.05', '2,2,.1'), ('-.65,2.05,0', '.9,.1,2.2'), ('.65,2.05,0', '.9,.1,2.2'), ('0,2.05,-9', '.4,.1,2.2')]
+    lines = ['scene.new'] + [f'add Wall{i} position={p} scale={q} MeshRenderer={{model:"core:cube",materials:["assets/white.mat"]}}' for i, (p, q) in enumerate(walls)]
+    run('\n'.join(lines + ['set Environment Environment={sunElevation:75,sunAzimuth:0,volumetric:true,fogDensity:.06} PostProcess={autoExposure:false}', 'set Camera position=0,1,.85', 'cam position=0,1,.85 rotation=0,0,0', 'wait 300', shot('shut0'), 'set Wall7 position=0,2.05,0', 'wait 300', shot('shut1')]))
+    a, b = picture(WORK / 'shut0.png'), picture(WORK / 'shut1.png')
+    assert a.mean() > 60, f'daylight falls in at first: {a.mean():.0f}'
+    assert b.max() <= 4, f'light stays in a closed room: {b.mean():.1f} of 255, {b.max():.0f} at most'
+    return f'{a.mean():.0f} open, {b.mean():.2f} of 255 five seconds after it was closed'
 
 
 def test_package():
@@ -1355,6 +1667,7 @@ def test_package():
         entity.create Cam2 Camera2D={{size:10}}
         entity.create Coin Sprite={{texture:"assets/coin.png",size:[4,4]}}
         scene.save scenes/flat.scene""")
+    run('open scenes/world.scene\nwait 1200')  # works out the light, the package takes it along
     (P / 'assets/table.bin').write_bytes(b'data of the game')
     settings = json.loads((P / 'project.json').read_text('utf8'))
     settings['include'] = ['assets/table.bin', 'assets/coin.png']  # game code may read pixels
@@ -1362,6 +1675,8 @@ def test_package():
     r = cli('package', P, '--out', out, timeout=240)
     assert r.returncode == 0 and list(out.glob('*.exe')), r.stdout + r.stderr
     files = {f.name.lower() for f in out.rglob('*')}
+    assert list((out / 'data/light').glob('*.light')), 'the light of the scene does not come along'
+    assert not [l for l in (r.stdout + r.stderr).splitlines() if 'has not been worked out' in l and 'world.scene' in l], r.stdout + r.stderr  # the others were never open for long
     listed = {s['path']: s for s in json.loads((out / 'data/manifest.json').read_text('utf8'))['shaders']}
     assert listed['core:foliage']['shared'], 'without it every tree computes its own wind, five times as slow as in the editor'
     import zipfile

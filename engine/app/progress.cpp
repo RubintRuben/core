@@ -34,4 +34,9 @@ bool App::loading(f32& part, string& what) {
 }
 void App::loadingCover(bool start) { jobs::hurry(start); if (start) { m_cover = 1; m_covered = true; } else { m_covered = false; m_coverEnd = timeSeconds(); m_coverQuiet = 0; } }
 void App::drawCover(f32 dt) { if (m_cover <= 0) return; f32 part; string what; const bool busy = loading(part, what); m_coverQuiet = busy ? 0 : m_coverQuiet + 1; m_coverPart = max(m_coverPart, busy ? part * .96f : m_covered ? 0.f : 1.f); /* what the start of the game asks for comes along, but nobody waits for ever */ if (!m_covered && (m_coverQuiet > 3 || m_cover < 1 || timeSeconds() - m_coverEnd > 5)) m_cover = max(m_cover - min(dt, .05f) * 2.5f, 0.f); draw({f32(viewW), f32(viewH)}, project.name, "", m_coverPart, m_cover, false, accent); }
+// A level that is opened for the first time: nobody should think that the program hangs
+void App::drawLight() {
+    f32 part; if (desc.headless || m_cover > 0 || !hasProject() || !renderer->learning(part)) return; auto* d = ImGui::GetForegroundDrawList(); const f32 k = gui::g_scale, w = 330 * k, h = 58 * k, x = viewOrigin.x + (f32(viewW) - w) / 2, y = viewOrigin.y + f32(viewH) * .86f - h; if (viewW < w || viewH < h * 3) return;
+    d->AddRectFilled({x, y}, {x + w, y + h}, grey(24, .94f), 9 * k); d->AddRect({x, y}, {x + w, y + h}, grey(56, .94f), 9 * k); d->AddText(gui::font(0), 15 * k, {x + 16 * k, y + 13 * k}, grey(225, 1), "Working out the light, only the first time"); const f32 a = x + 16 * k, b = x + w - 16 * k, by = y + 39 * k, bh = 5 * k; d->AddRectFilled({a, by}, {b, by + bh}, grey(52, 1), bh / 2); d->AddRectFilled({a, by}, {a + max((b - a) * part, bh), by + bh}, accent, bh / 2);
+}
 } // namespace core

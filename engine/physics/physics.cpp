@@ -30,6 +30,7 @@
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyActivationListener.h>
+#include "meshoptimizer.h"
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
@@ -75,10 +76,16 @@ struct Physics::Impl {
     struct Slot final : PhysicsMaterial { const char* GetDebugName() const override { return "slot"; } }; // triangles of a model know the number of their material
     static const PhysicsMaterialList& slots() { static const PhysicsMaterialList l = [] { PhysicsMaterialList r; for (i32 i = 0; i < 32; i++) r.push_back(new Slot()); return r; }(); return l; }
     static i32 slotOf(const Shape* s, const SubShapeID& id) { const PhysicsMaterial* p = s ? s->GetMaterial(id) : nullptr; for (i32 i = 0; i < 32; i++) if (slots()[size_t(i)].GetPtr() == p) return i; return -1; }
+    // Whoever touches a mesh is tested against every triangle around him. Scanned and sculpted things have tens of thousands per square metre: a character at a shooting target of 32 000 took 80 ms per frame. So a shape gets only what can be felt: within a few millimetres of the original, more only while it is still far too dense. Edges stay where they are, so walls keep closed
+    static vector<u32> plainer(const float3* p, u32 count, const u32* ix, u32 n) {
+        vector<u32> r(ix, ix + n); if (n < 1500) return r; f32 area = 0; float3 lo(1e30f, 1e30f, 1e30f), hi = -lo; for (u32 i = 0; i + 2 < n; i += 3) { const float3 &a = p[ix[i]], &b = p[ix[i + 1]], &c = p[ix[i + 2]]; area += .5f * length(cross(b - a, c - a)); lo = core::min(lo, core::min(a, core::min(b, c))); hi = core::max(hi, core::max(a, core::max(b, c))); }
+        const f32 size = length(hi - lo); if (!(size > 0) || !(area > 0)) return r; const size_t enough = max(size_t(1000), size_t(400 * area)) * 3; vector<u32> welded(n), best; meshopt_generateShadowIndexBuffer(welded.data(), ix, n, p, count, sizeof(float3), sizeof(float3));
+        for (f32 e = clamp(size * .002f, .0005f, .004f); e <= min(size * .02f, .03f); e *= 2) { best.resize(n); best.resize(meshopt_simplify(best.data(), welded.data(), n, &p[0].x, count, sizeof(float3), min<size_t>(enough, n) / 6 * 3, e, meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute | meshopt_SimplifySparse /* or the points that the welding left over hold all others */, nullptr)); if (!best.empty()) r = best; if (r.size() <= enough) break; } return r;
+    }
     static RefConst<Shape> meshShape(const string& path, bool convex) {
         string key = path + (convex ? "|c" : "|m"); { std::lock_guard l(shapeMutex); auto it = shapes.find(key); if (it != shapes.end()) return it->second; } ModelData d; RefConst<Shape> r; if (assets::readGeometry(path, d)) {
             Array<Vec3> pts; VertexList v; IndexedTriangleList t; for (auto& part : d.parts) { auto& me = d.meshes[part.mesh]; const float3* p = reinterpret_cast<const float3*>(d.geometry.data() + me.positionOffset); u32 lod = convex ? u32(me.lods.size() - 1) : min<u32>(u32(me.lods.size() - 1), me.lods[0].triangles > 50000 ? 1 : 0); auto& L = me.lods[lod]; u32 base = u32(v.size()); if (!convex) for (u32 i = 0; i < me.vertexCount; i++) { float3 q = transformPoint(part.transform, p[i]); v.push_back(Float3(q.x, q.y, q.z)); }
-                for (u32 g = 0; g < L.geometryCount; g++) { auto& geo = me.geometries[L.firstGeometry + g]; const u32* ix = reinterpret_cast<const u32*>(d.geometry.data() + geo.indexOffset); if (convex) for (u32 i = 0; i < geo.indexCount; i++) pts.push_back(J(transformPoint(part.transform, p[ix[i]]))); else for (u32 i = 0; i < geo.indexCount; i += 3) t.push_back(IndexedTriangle(base + ix[i], base + ix[i + 1], base + ix[i + 2], min(u32(geo.material), 31u))); } }
+                for (u32 g = 0; g < L.geometryCount; g++) { auto& geo = me.geometries[L.firstGeometry + g]; const u32* ix = reinterpret_cast<const u32*>(d.geometry.data() + geo.indexOffset); if (convex) { for (u32 i = 0; i < geo.indexCount; i++) pts.push_back(J(transformPoint(part.transform, p[ix[i]]))); continue; } const vector<u32> plain = plainer(reinterpret_cast<const float3*>(v.data()) + base, me.vertexCount, ix, geo.indexCount); for (size_t i = 0; i + 2 < plain.size(); i += 3) t.push_back(IndexedTriangle(base + plain[i], base + plain[i + 1], base + plain[i + 2], min(u32(geo.material), 31u))); } }
             Shape::ShapeResult res; if (convex) { ConvexHullShapeSettings s(pts); s.SetEmbedded(); res = s.Create(); } else { MeshShapeSettings s(std::move(v), std::move(t), slots()); s.SetEmbedded(); res = s.Create(); } if (res.HasError()) CORE_WARN("collision shape of %s: %s", path.c_str(), res.GetError().c_str()); else r = res.Get(); }
         std::lock_guard l(shapeMutex); return shapes.emplace(key, r).first->second;
     }

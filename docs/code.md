@@ -24,6 +24,26 @@ struct Player {
 CORE_COMPONENT(Player, CORE_FIELD(speed), CORE_FIELD(mouse), CORE_FIELD(yaw), CORE_FIELD(pitch))
 ```
 
+## Playing together
+
+One game is the host, the others join it (`net::`, TCP, port 7777 unless you say otherwise). Whatever is sent reaches everybody else, in order and without loss.
+
+```cpp
+struct Online {
+    hash_map<u32, Entity> others; float wait = 0;
+    void update(World& w, Entity e, float dt) { // e = the own player
+        if (!net::connected() && input::pressed("host")) net::host(); // friends type net::address(), the address of this computer
+        if (!net::connected() && input::pressed("join")) net::join("192.168.1.5");
+        for (const net::Message& m : net::messages()) { // what has come since the last frame: read it in update, not in fixedUpdate
+            if (m.name == "pos") { Entity& o = others[m.from]; if (!o) o = game::spawn(w, "assets/player.prefab", m.data["p"].f3()); w.setPosition(o, m.data["p"].f3()); w.setRotation(o, fromEuler({0, m.data["yaw"].f(), 0})); }
+            if (m.name == "net.left") { w.destroy(others[m.from]); others.erase(m.from); } // also "net.joined" (I am in), "net.came" (another one), "net.lost" (no connection, data = why)
+        }
+        if ((wait -= dt) < 0) { wait = .05f; net::send("pos", Json::object().set("p", w.position(e)).set("yaw", 0)); } // 20 times a second is plenty, go over to it smoothly
+    }
+};
+```
+`net::hosting()` decides who moves the monsters and counts the points: only the host, the others are told. `net::send(name, data, player)` goes to one of them, 0 is the host. Data that comes from others can be anything: check it. Over the internet the router of the host has to let the port through, and Windows asks once whether it may.
+
 ## Spawning, events, menu, saving
 
 ```cpp
@@ -55,7 +75,7 @@ CORE_COMPONENT(Match, CORE_FIELD(score))
 - Typing: `ui::field("Name", p, {400, 50}, text, 20)`; while `ui::writing()` leave the keys of the game alone. `input::typed()` is the raw text of this frame. `ui::tabs`, `ui::slider(..., step, shown)`.
 - F11 and Alt+Enter switch to full screen in every game and are remembered.
 - Meshes, textures and materials at run time: `MeshBuilder`, `buildTexture`, `buildMaterial` return a `mem:` path for `MeshRenderer`.
-- `updateTexture("ripples", 256, 256, texels)` every frame for pictures that change (water, maps): 16 bit floats, read with a `datamap` parameter set to `mem:ripples`. With 32 bit texels (red in the lowest byte) it is a picture in colour, for a screen in the game. `loadImage("assets/ui/map.png", image, error)` reads the pixels of a file; name such files in `include` of project.json, otherwise a finished game has them only compressed.
+- `updateTexture("ripples", 256, 256, texels)` every frame for pictures that change (water, maps): 16 bit floats, read with a `datamap` parameter set to `mem:ripples`. With 32 bit texels (red in the lowest byte) it is a picture in colour, for a screen in the game or a `Sprite` with `texture="mem:ripples"` (a map, darkness). `loadImage("assets/ui/map.png", image, error)` reads the pixels of a file; name such files in `include` of project.json, otherwise a finished game has them only compressed.
 - Logging: `CORE_INFO`, `CORE_WARN`, `CORE_ERROR` (printf style). Warnings show up in the next command answer: the cheapest way to debug.
 - Heavy work: `jobs::parallelFor(count, batch, [&](u32 i) { ... })`, `jobs::background([...] { ... })`; only the main thread may change the World.
 - `game::option/setOption` keeps choices of the player, `game::save/load(name, Json)` small files of your own, `game::tr(key)` translates with `lang/<language>.json`.

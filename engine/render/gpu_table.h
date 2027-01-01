@@ -38,14 +38,15 @@ public:
     bool dirty() const { return !m_dirty.empty(); }
     u32 srv() const { return m_buf.srv; }
     void sync(rhi::Cmd& c, u32 used = ~0u) {
-        const u32 count = min(u32(m_cpu.size()), used); if (!m_buf || m_buf.size < max<u64>(m_cpu.size(), 1) * sizeof(T)) { rhi::destroy(m_buf); m_buf = rhi::createBuffer({.size = max<u64>(m_cpu.size(), 64) * sizeof(T), .stride = sizeof(T), .name = m_name}); m_dirty.assign(1, {0, count}); }
-        if (!m_dirty.empty() && count) {
+        const u32 count = min(u32(m_cpu.size()), used); if (!m_buf || m_buf.size < max<u64>(m_cpu.size(), 1) * sizeof(T)) { rhi::destroy(m_buf); m_buf = rhi::createBuffer({.size = max<u64>(m_cpu.size(), 64) * sizeof(T), .stride = sizeof(T), .name = m_name}); m_dirty.assign(1, {0, u32(m_cpu.size())}); }
+        vector<std::pair<u32, u32>> later; // what lies behind the used part now is written as soon as that grows again. Forgotten, the card would find things there that were thrown away long ago
+        if (!m_dirty.empty()) {
             std::sort(m_dirty.begin(), m_dirty.end()); vector<std::pair<u32, u32>> r; u64 total = 0; const u32 gap = max(1u, 512u / u32(sizeof(T)));
-            for (auto [a, n] : m_dirty) { if (a >= count) continue; u32 e = min(a + n, count); if (!r.empty() && a <= r.back().second + gap) r.back().second = max(r.back().second, e); else r.push_back({a, e}); }
+            for (auto [a, n] : m_dirty) { if (a + n > count) { const u32 b = max(a, count); if (!later.empty() && b <= later.back().first + later.back().second) later.back().second = max(later.back().second, a + n - later.back().first); else later.push_back({b, a + n - b}); } if (a >= count) continue; u32 e = min(a + n, count); if (!r.empty() && a <= r.back().second + gap) r.back().second = max(r.back().second, e); else r.push_back({a, e}); }
             if (r.size() > 4096) r.assign(1, {r.front().first, r.back().second}); for (auto [a, e] : r) total += e - a;
             if (total) { rhi::UploadSlice s = rhi::allocUpload(total * sizeof(T), 16); c.transition(m_buf, D3D12_RESOURCE_STATE_COPY_DEST); c.flush(); u64 o = 0; for (auto [a, e] : r) { u64 n = u64(e - a) * sizeof(T); memcpy(static_cast<u8*>(s.cpu) + o, &m_cpu[a], n); c.list->CopyBufferRegion(m_buf.res.Get(), u64(a) * sizeof(T), s.res, s.offset + o, n); o += n; } }
         }
-        m_dirty.clear(); c.transition(m_buf, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        m_dirty.swap(later); c.transition(m_buf, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     }
     void shutdown() { rhi::destroy(m_buf); m_cpu.clear(); m_dirty.clear(); m_ranges = {}; }
 private:

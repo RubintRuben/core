@@ -11,7 +11,7 @@ struct FieldInfo {
     const char* name; FieldType type; u32 offset; f32 minValue = -1e30f, maxValue = 1e30f, step = 0.01f;
     vector<const char*> options;     // enum names
     const char* assetKind = nullptr; // "model", "material", "texture", "audio"
-    const char* tip = nullptr; bool hidden = false, state = false; // state: written by the engine, shown by entity.get while playing
+    const char* tip = nullptr; bool hidden = false, state = false, alpha = false; // alpha: a colour with four numbers; state: written by the engine, shown by entity.get while playing
 };
 struct Collision { float3 point, normal; f32 impulse; };
 struct ComponentType {
@@ -39,7 +39,7 @@ namespace detail {
 template <class T> constexpr FieldType fieldTypeOf();
 CORE_API u32 typeIdByName(const char* name);
 template <class T> struct TypeName;
-inline void apply(FieldInfo& f, Min m) { f.minValue = m.v; } inline void apply(FieldInfo& f, Max m) { f.maxValue = m.v; } inline void apply(FieldInfo& f, Range r) { f.minValue = r.a; f.maxValue = r.b; } inline void apply(FieldInfo& f, Step s) { f.step = s.v; } inline void apply(FieldInfo& f, AsColor) { f.type = FieldType::Color; } inline void apply(FieldInfo& f, AssetKind k) { f.assetKind = k.kind; } inline void apply(FieldInfo& f, Tip t) { f.tip = t.text; } inline void apply(FieldInfo& f, Hidden) { f.hidden = true; } inline void apply(FieldInfo& f, State) { f.hidden = f.state = true; } inline void apply(FieldInfo& f, Options o) { f.type = FieldType::Enum; f.options = o.names; }
+inline void apply(FieldInfo& f, Min m) { f.minValue = m.v; } inline void apply(FieldInfo& f, Max m) { f.maxValue = m.v; } inline void apply(FieldInfo& f, Range r) { f.minValue = r.a; f.maxValue = r.b; } inline void apply(FieldInfo& f, Step s) { f.step = s.v; } inline void apply(FieldInfo& f, AsColor) { f.alpha = f.type == FieldType::Float4; f.type = FieldType::Color; } inline void apply(FieldInfo& f, AssetKind k) { f.assetKind = k.kind; } inline void apply(FieldInfo& f, Tip t) { f.tip = t.text; } inline void apply(FieldInfo& f, Hidden) { f.hidden = true; } inline void apply(FieldInfo& f, State) { f.hidden = f.state = true; } inline void apply(FieldInfo& f, Options o) { f.type = FieldType::Enum; f.options = o.names; }
 template <class T> FieldInfo makeField(const char* name, size_t offset) {
     FieldInfo f{name, FieldType::Float, u32(offset)}; using U = std::remove_cv_t<T>;
     if constexpr (std::is_same_v<U, bool>) f.type = FieldType::Bool; else if constexpr (std::is_same_v<U, i32> || std::is_same_v<U, u32>) f.type = FieldType::Int; else if constexpr (std::is_same_v<U, f32>) f.type = FieldType::Float; else if constexpr (std::is_same_v<U, float2>) f.type = FieldType::Float2; else if constexpr (std::is_same_v<U, float3>) f.type = FieldType::Float3; else if constexpr (std::is_same_v<U, float4>) f.type = FieldType::Float4; else if constexpr (std::is_same_v<U, quat>) f.type = FieldType::Quat; else if constexpr (std::is_same_v<U, string>) f.type = FieldType::String; else if constexpr (std::is_same_v<U, AssetRef>) f.type = FieldType::Asset; else if constexpr (std::is_same_v<U, vector<AssetRef>>) f.type = FieldType::AssetList; else if constexpr (std::is_same_v<U, Entity>) f.type = FieldType::EntityRef; else if constexpr (std::is_same_v<U, Json>) f.type = FieldType::Data; else if constexpr (std::is_same_v<U, vector<string>>) f.type = FieldType::Lines; else static_assert(sizeof(T) == 0, "unsupported field type");

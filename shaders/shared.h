@@ -17,6 +17,8 @@ using uint = u32; struct uint2 { u32 x, y; }; struct uint4 { u32 x, y, z, w; }; 
 #define INST_FORCE_ALPHA 8u    // material override needs alpha testing although the mesh is opaque
 #define INST_MOVED 16u
 #define INST_PANE 64u            // flat glass or water
+#define INST_HELD 256u           // moves right in front of the camera: a weapon, a hand. It gets the light of the air around the camera, and blurred light does not see it
+#define INST_LIVE 512u           // has moved just now or is animated: takes its light from the air around it, and the light that is kept on walls does not know it
 #define INST_BULB 128u           // all of that is small: lighting = Fast takes it for a round lamp
 #define INST_LIGHT 32u           // its emissive geometry is in the light list and sampled directly
 
@@ -28,6 +30,7 @@ using uint = u32; struct uint2 { u32 x, y; }; struct uint4 { u32 x, y, z, w; }; 
 #define MAT_UNLIT 16u
 #define MAT_CUSTOM_ALPHA 32u    // the project shader decides about the opacity
 #define MAT_CLEAR 128u         // transmits nearly everything
+#define MAT_VEIL 256u          // blended and everywhere equally opaque: laid over the finished picture like panes of glass, without any dots
 #define MAT_CUSTOM_VERTEX 64u   // the project shader moves vertices
 #define customId(flags) (((flags) >> 16) & 0x7FFFu) // project shader of a material, 0 = none
 
@@ -35,12 +38,16 @@ using uint = u32; struct uint2 { u32 x, y; }; struct uint4 { u32 x, y, z, w; }; 
 #define LIGHT_SPOT 1u
 #define LIGHT_RECT 2u
 #define LIGHT_MESH 3u          // emissive geometry: extra = instance, dx = geometry index inside the mesh, dy dz cosOuter = mean intensity, cosInner = 1: a small one
+#define SHAPE_BALL 1u          // it shines like a ball, like a box, or like a pane that is bright on one side (the one that cross(a, b) points to); 0: nobody knows, its triangles have to be asked one by one
+#define SHAPE_BOX 2u
+#define SHAPE_PANE 3u
 
 #define RAYMASK_ALL 7u
 #define RAYMASK_SELECTED 8u    // outline of the editor
 #define RAYMASK_SHADOW 2u
 #define RAYMASK_SCATTER 4u     // for blurred light, which goes straight through clear water and panes
 #define RAYMASK_VISIBLE 1u
+#define RAYMASK_STILL 32u      // for light that is kept: only what stands still
 #define RAYMASK_FINE 16u       // grass and other small plants: their shadows count where one sees them, not for fog and the light that goes round
 
 #define NO_INDEX 0xFFFFFFFFu
@@ -87,11 +94,12 @@ struct Material {              // 112 bytes
     float uvScaleX, uvScaleY, uvOffsetX, uvOffsetY;
     uint flags; float attenuationR, attenuationG, attenuationB; // Beer-Lambert absorption per metre
 };
-struct Light {                 // 64 bytes
+struct Light {                 // 96 bytes
     float px, py, pz; uint type;
     float cr, cg, cb; float radius;      // colour = intensity in kcd (rect: radiance * area)
     float dx, dy, dz; float range;       // spot and rect direction
     float cosInner, cosOuter; float power; uint extra; // rect: half width/height packed in extra as half2
+    float ax, ay, az; uint shape; float bx, by, bz, thick; // glowing geometry whose light is known exactly, see SHAPE_BOX: two half edges of the box, half its size along the third
 };
 #define EMIT_RESET 1u
 #define EMIT_COLLIDE 2u
@@ -153,11 +161,28 @@ struct FrameConstants {
     uint shadowViews, shadowMap, skySh, cloudMap; // NO_INDEX where not in use
     float4 weather;                        // rain, wetness, clouds, share of the sun that gets through them
     float4 wind;                           // direction (x, z), strength, how far it has blown, in metres
+    uint shifted, airLight, lastIndex, shiftedPad; // lastIndex: frameIndex of the picture before, numbers in between belong to the rounds of Renderer::learn. airLight: what is seen from the camera in all directions, `air` in passes/gather.hlsl. shifted: how far the surface of every pixel has moved through the world since the last picture
     uint4 lampShadows;                     // lights with a shadow map
     float4 lightHold, lightStale, lightMoved; // spheres: a lamp may just be flashing (the light cache waits), a lamp has changed for good (the light cache learns anew)
-    uint lightEpoch, relit; float lightSpeed; uint pad2; // counts the changes, 1 to 255; relit: one has just happened; how fast the lamps, doors and other large things in lightMoved move or turn, 0 to 1
+    uint lightEpoch, relit; float lightSpeed; uint shapedLights; // counts the changes, 1 to 255; relit: one has just happened; how fast the lamps, doors and other large things in lightMoved move or turn, 0 to 1; shapedLights: glowing meshes that are not round bulbs
+    uint stored, liveFade; float liveShare; uint storedPad2; uint4 liveLamps; // light that is kept (include/pieces.hlsl), and the lamps that are no part of it
+    uint cachePlaces, albumOf, album, cacheBeacons; // where the cells of the radiance cache are, for passes/tend.hlsl; the album: include/album.hlsl
+    uint albumLight, albumPad0, albumPad1, albumPad2;
 };
 #define FRAME_FLAG_REFERENCE 1u
+#define TEND_MOST 24576u       // cells of the radiance cache that get a ray of their own per frame, passes/tend.hlsl
+#define TEND_FOUND 24          // places in its buffer, after the arguments of the indirect dispatch
+#define TEND_NEED 16
+#define TEND_LAST_NEED 20
+#define TEND_USUAL 28          // the need of the last seconds
+#define TEND_BUDGET 32
+#define TEND_WANTED 48         // pages that were missing or old in this frame, their usual number, and how many may be made
+#define TEND_WANTED_USUAL 52
+#define TEND_PAGES 56
+#define TEND_FETCH 36          // arguments of another one: cells whose page of the album is missing or old
+#define ALBUM 49152u           // pages of the album
+#define ALBUM_FETCH 256u       // of them, looked at anew per frame at most
+struct AlbumPage { float x, y, z; uint normal, owner, stamp; float exposure; uint count; };
 #define FRAME_FLAG_SKY_ENVMAP 2u
 #define FRAME_FLAG_NO_CACHE 4u
 #define FRAME_FLAG_WHITE_NOISE 16u        // independent samples in time, required by DLSS Ray Reconstruction
@@ -166,7 +191,7 @@ struct FrameConstants {
 #define FRAME_FLAG_WHITE 8u                // lighting only view: white materials
 
 #ifdef __cplusplus
-static_assert(sizeof(Instance) == 128 && sizeof(Mesh) == 64 && sizeof(Geometry) == 48 && sizeof(Meshlet) == 32 && sizeof(Material) == 112 && sizeof(Light) == 64 && sizeof(Emitter) == 272 && sizeof(Particle) == 64);
+static_assert(sizeof(Instance) == 128 && sizeof(Mesh) == 64 && sizeof(Geometry) == 48 && sizeof(Meshlet) == 32 && sizeof(Material) == 112 && sizeof(Light) == 96 && sizeof(Emitter) == 272 && sizeof(Particle) == 64);
 } // namespace core::gpu
 #endif
 #endif

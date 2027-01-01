@@ -61,6 +61,7 @@ vector<PackJob> package(const vector<string>& models, const vector<std::pair<str
 
 extern GpuTable<gpu::Mesh> g_meshes; extern GpuTable<gpu::Geometry> g_geometries; extern GpuTable<gpu::Material> g_materials; struct ParamBlock { u32 v[32]; }; extern GpuTable<ParamBlock> g_params; // by material id, only filled for project shaders
 extern u32 g_materialFlagsVersion; // counts changes that need new instance data (opaque to masked, vertex functions)
+extern u32 g_materialLook; // counts changes of what materials send back or give off
 extern u32 g_emissiveVersion; // counts changes to emissive materials; 0 = nothing glows
 void syncTables(rhi::Cmd& c);
 void releaseBlas(AccelBlock& b); // implemented by the render scene

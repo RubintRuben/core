@@ -63,7 +63,7 @@ CORE_API ID3D12CommandSignature* meshSignature();
 CORE_API Pipeline* graphicsPipeline(const MeshPipelineDesc& d);
 CORE_API bool compilePipelines();            // compiles everything that is registered but not built, in parallel. false on error
 CORE_API u32 reloadChangedShaders(bool look = true); // recompiles pipelines whose source or includes changed, in the background; returns how many were replaced now. Keeps the old one on error. look = false only collects finished work
-CORE_API u32 shadersCompiling();             // pipelines in the works
+CORE_API u32 shadersCompiling(f32* part = nullptr); // pipelines in the works, and how far they are
 CORE_API void setProjectShaders(const string& file); // what #include "project/custom.hlsl" means; empty = no project shaders
 CORE_API bool checkShader(const string& file, const char* entry, string& error); // compiles a compute shader without using it
 CORE_API const string& lastShaderError(); CORE_API string shaderDir();
@@ -111,6 +111,7 @@ CORE_API ID3D12Device10* device();
 CORE_API ID3D12CommandQueue* directQueue();
 CORE_API Cmd& beginFrame();
 CORE_API void endFrame();     // submits, signals the frame fence, presents if a swapchain is attached
+CORE_API void endQuietly();   // the same without presenting: work outside of the pictures
 CORE_API void submitAndWait(); // mid-frame: submits what was recorded so far and waits (tools, screenshots)
 CORE_API void waitIdle();
 CORE_API u64 frameIndex();

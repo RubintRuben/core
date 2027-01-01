@@ -39,7 +39,6 @@ Surface evalSurface(Material m, float3 pos, float3 geoN, float3 n, float4 tangen
     s.emissive = float3(m.emissiveR, m.emissiveG, m.emissiveB); if (m.texEmissive != NO_INDEX) s.emissive *= sampleTex(m.texEmissive, uv, f).rgb;
     s.baseColor = saturate(base.rgb); s.alpha = base.a; s.roughness = clamp(mr.x, 0.02, 1); s.metallic = saturate(mr.y);
     s.transmission = m.transmission * (1 - s.metallic); s.ior = m.ior; s.clearcoat = m.clearcoat; s.clearcoatRoughness = max(m.clearcoatRoughness, 0.02); s.attenuation = float3(m.attenuationR, m.attenuationG, m.attenuationB);
-    if (g_frame.flags & FRAME_FLAG_WHITE) { s.baseColor = 0.7; s.metallic = 0; s.roughness = 0.8; s.transmission = 0; s.clearcoat = 0; }
     s.frontFace = dot(geoN, viewDir) >= 0; if (!s.frontFace && !(m.flags & MAT_DOUBLE_SIDED)) s.emissive = 0; // single sided materials glow on the outside only
     if (!s.frontFace) { geoN = -geoN; n = -n; }
     if (m.texNormal != NO_INDEX) {
@@ -53,16 +52,18 @@ Surface evalSurface(Material m, float3 pos, float3 geoN, float3 n, float4 tangen
         customSurface(customId(m.flags), s, i); n = s.normal; s.baseColor = saturate(s.baseColor); s.roughness = clamp(s.roughness, 0.02, 1); s.metallic = saturate(s.metallic); s.emissive = max(s.emissive, 0); s.transmission = saturate(s.transmission); if (!isFinite3(n)) n = geoN;
     }
 #endif
+    if (g_frame.flags & FRAME_FLAG_WHITE) { s.baseColor = 0.7; s.metallic = 0; s.roughness = 0.8; s.transmission = 0; s.clearcoat = 0; s.normal = n = geoN; }
     // keep the shading normal usable from this view direction
     float nv = dot(n, viewDir); if (nv < 0.02) n = normalize(n + viewDir * (0.02 - nv));
     s.normal = n; s.geoNormal = geoN; return s;
 }
 
 // Place of a ray hit for the radiance cache, without running the material; the normal is 0 for leaves. through: colour of what lies behind clear glass and water
+static bool g_behind; // the last hitPlace was the back of something closed
 void hitPlace(uint instanceId, uint geometryIndex, uint prim, float3 rayDir, out float3 geoN, out uint flags, out float3 through) {
     const Instance inst = loadInstance(instanceId); const Geometry g = loadGeometry(loadMesh(inst.mesh).rayGeometryOffset + geometryIndex);
-    const Material m = loadMaterial(materialIndex(inst, g)); flags = m.flags; through = (m.flags & MAT_TRANSMISSIVE) && m.transmission > 0.5 ? m.baseColor.rgb : 0; geoN = 0; if (g.loose) return;
-    const uint3 idx = loadIndices(g, prim); const float3 p0 = loadPosition(g, idx.x); geoN = safeNormalize(cross(mulVector(inst.world, loadPosition(g, idx.y) - p0), mulVector(inst.world, loadPosition(g, idx.z) - p0))); if (dot(geoN, rayDir) > 0) geoN = -geoN;
+    const Material m = loadMaterial(materialIndex(inst, g)); flags = m.flags; through = (m.flags & MAT_TRANSMISSIVE) && m.transmission > 0.5 ? m.baseColor.rgb : 0; geoN = 0; g_behind = false; if (g.loose) return;
+    const uint3 idx = loadIndices(g, prim); const float3 p0 = loadPosition(g, idx.x); geoN = safeNormalize(cross(mulVector(inst.world, loadPosition(g, idx.y) - p0), mulVector(inst.world, loadPosition(g, idx.z) - p0))); if (dot(geoN, rayDir) > 0) { geoN = -geoN; g_behind = true; } if (dot(cross(inst.world[0].xyz, inst.world[1].xyz), inst.world[2].xyz) < 0) g_behind = !g_behind; if (flags & (MAT_DOUBLE_SIDED | MAT_TRANSMISSIVE)) g_behind = false;
 }
 // Surface at a ray hit. coneWidth = ray cone width at the hit for texture LOD selection.
 Surface surfaceFromHit(uint instanceId, uint geometryIndex, uint prim, float2 bary, float3 rayDir, float coneWidth) {

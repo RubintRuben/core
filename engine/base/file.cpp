@@ -90,6 +90,15 @@ static u64 timeNow() { FILETIME t; GetSystemTimeAsFileTime(&t); return u64(t.dwH
 f64 age(string_view p) { const u64 t = modifiedTime(p), now = timeNow(); return t && now > t ? f64(now - t) / 864e9 : 0; }
 bool touch(string_view p) { HANDLE h = CreateFileW(P(p).c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return false; FILETIME t; GetSystemTimeAsFileTime(&t); const bool ok = SetFileTime(h, nullptr, nullptr, &t); CloseHandle(h); return ok; }
 bool removeFile(string_view p) { return DeleteFileW(P(p).c_str()); }
+struct Watcher::Impl { std::atomic<bool> changed{false}, broken{false}, stop{false}; vector<std::pair<HANDLE, std::thread>> dirs; };
+void Watcher::watch(const vector<string>& dirs) {
+    if (m && dirs == m_dirs) return; m_dirs = dirs; if (m) { m->stop = true; for (auto& [h, t] : m->dirs) { while (WaitForSingleObject(HANDLE(t.native_handle()), 1) == WAIT_TIMEOUT) CancelSynchronousIo(HANDLE(t.native_handle())); t.join(); CloseHandle(h); } delete m; m = nullptr; } if (dirs.empty()) return; m = new Impl;
+    for (auto& d : dirs) { HANDLE h = CreateFileW(P(d).c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr); if (h == INVALID_HANDLE_VALUE) { m->broken = true; continue; }
+        m->dirs.push_back({h, std::thread([h, q = m] { alignas(8) static thread_local u8 b[32768]; DWORD n = 0;
+            while (!q->stop) { if (!ReadDirectoryChangesW(h, b, sizeof b, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE, &n, nullptr, nullptr)) { if (!q->stop) q->broken = true; return; } if (!n) { q->changed = true; continue; } /* too many at once to name them */
+                for (const u8* p = b;;) { auto* i = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(p); const std::wstring_view f(i->FileName, i->FileNameLength / 2); if (f.rfind(L".core", 0) != 0 && f.rfind(L".git", 0) != 0) q->changed = true; if (!i->NextEntryOffset) break; p += i->NextEntryOffset; } } })}); }
+}
+bool Watcher::changed() { return !m || m->changed.exchange(false) || m->broken; }
 u64 modifiedTime(string_view p) { WIN32_FILE_ATTRIBUTE_DATA d; return GetFileAttributesExW(P(p).c_str(), GetFileExInfoStandard, &d) ? (u64(d.ftLastWriteTime.dwHighDateTime) << 32 | d.ftLastWriteTime.dwLowDateTime) : 0; }
 u64 fileSize(string_view p) { WIN32_FILE_ATTRIBUTE_DATA d; return GetFileAttributesExW(P(p).c_str(), GetFileExInfoStandard, &d) ? (u64(d.nFileSizeHigh) << 32 | d.nFileSizeLow) : 0; }
 string executableDir() { wchar_t b[2048]; DWORD n = GetModuleFileNameW(nullptr, b, 2048); return parent(narrow({b, n})); }

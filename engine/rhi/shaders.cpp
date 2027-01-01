@@ -5,6 +5,7 @@
 #include <map>
 #include <thread>
 #include <atomic>
+#include <filesystem>
 
 namespace core::rhi {
 struct StageDesc { string entry, profile; };
@@ -15,7 +16,7 @@ struct Pipeline {
 namespace {
 struct Library {
     std::mutex mutex; vector<std::unique_ptr<Pipeline>> pipelines; hash_map<u64, Pipeline*> byKey; HMODULE dxcDll = nullptr; DxcCreateInstanceProc create = nullptr; string error;
-    std::thread worker; std::atomic<bool> workerDone{false}; vector<std::pair<Pipeline*, std::unique_ptr<Pipeline>>> work; string project; std::mutex projectMutex;
+    std::thread worker; std::atomic<bool> workerDone{false}; std::atomic<u32> built{0}; vector<std::pair<Pipeline*, std::unique_ptr<Pipeline>>> work; string project; std::mutex projectMutex;
 } lib;
 string projectFile() { std::lock_guard l(lib.projectMutex); return lib.project.empty() ? fs::join(g.desc.shaderDir, "include/custom_none.hlsl") : lib.project; }
 string sourceFile(const string& f) { return fs::absolute(f.size() > 1 && f[1] == ':' ? f : fs::join(g.desc.shaderDir, f)); }
@@ -39,10 +40,17 @@ void hashFile(const string& path, u64& h, vector<string>& seen) {
     for (size_t at = 0; (at = t.find("#include \"", at)) != string::npos;) { at += 10; size_t e = t.find('"', at); if (e == string::npos) break; string inc = t.substr(at, e - at), beside = fs::absolute(fs::join(fs::parent(path), inc)); hashFile(inc == kProjectInclude ? fs::absolute(projectFile()) : inc.size() > 1 && inc[1] != ':' && fs::exists(beside) ? beside : sourceFile(inc), h, seen); at = e; }
 }
 u64 shippedKey(const Pipeline& p, const StageDesc& s) { u64 h = hashString(p.file + "|" + s.entry + "|" + s.profile); for (auto& d : p.defines) h = hashCombine(h, hashString(d)); return h; } // name in packaged games, independent of the source
+// Every change of a shader leaves a file behind. What is used gets today's date, and at the end everything goes that nobody has needed for two weeks; a second at most, the rest next time.
+void usedNow(const string& file) { std::error_code e; const std::filesystem::path p(widen(file)); const auto now = std::filesystem::file_time_type::clock::now(), t = std::filesystem::last_write_time(p, e); if (!e && now - t > std::chrono::hours(24)) std::filesystem::last_write_time(p, now, e); }
+void sweepCache() {
+    std::error_code e; const f64 start = timeSeconds(); const auto old = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24 * 14); vector<std::filesystem::path> gone;
+    for (std::filesystem::directory_iterator i(std::filesystem::path(widen(g.desc.shaderCacheDir)), e), end; !e && i != end; i.increment(e)) { std::error_code x; if (i->path().extension() == L".dxil" && i->last_write_time(x) < old && !x) gone.push_back(i->path()); }
+    for (auto& p : gone) { if (timeSeconds() - start > 1) break; std::error_code x; std::filesystem::remove(p, x); }
+}
 bool compileStage(const Pipeline& p, const StageDesc& s, u64 srcHash, vector<u8>& dxil, string& err) {
     u64 h = hashCombine(srcHash, hashString(s.entry + s.profile)); for (auto& d : p.defines) h = hashCombine(h, hashString(d));
     string cache = fs::join(g.desc.shaderCacheDir, format("%016llx.dxil", g.desc.allowCompile ? h : shippedKey(p, s)));
-    if (fs::readFile(cache, dxil) && !dxil.empty()) return true;
+    if (fs::readFile(cache, dxil) && !dxil.empty()) { if (g.desc.allowCompile) usedNow(cache); return true; }
     if (!lib.create) { err = "shader is not in the cache and dxcompiler.dll is not available: " + p.file; return false; }
     ComPtr<IDxcCompiler3> comp; ComPtr<IDxcUtils> utils; lib.create(CLSID_DxcCompiler, IID_PPV_ARGS(&comp)); lib.create(CLSID_DxcUtils, IID_PPV_ARGS(&utils));
     string path = sourceFile(p.file), src; if (!fs::readText(path, src)) { err = "cannot read " + path; return false; }
@@ -101,7 +109,7 @@ void initShaders() {
     }
     fs::createDirectories(g.desc.shaderCacheDir);
 }
-void shutdownShaders() { if (lib.worker.joinable()) lib.worker.join(); lib.work.clear(); lib.pipelines.clear(); lib.byKey.clear(); }
+void shutdownShaders() { if (lib.worker.joinable()) lib.worker.join(); if (g.desc.allowCompile) sweepCache(); lib.work.clear(); lib.pipelines.clear(); lib.byKey.clear(); }
 Pipeline* computePipeline(const char* file, const char* entry, vector<string> defines) { auto p = std::make_unique<Pipeline>(); p->file = file; p->stages = {{entry, "cs_6_6"}}; p->defines = std::move(defines); return add(std::move(p)); }
 Pipeline* graphicsPipeline(const MeshPipelineDesc& d) {
     auto p = std::make_unique<Pipeline>(); p->file = d.file; p->compute = false; p->gfx = d; p->defines = d.defines;
@@ -110,7 +118,7 @@ Pipeline* graphicsPipeline(const MeshPipelineDesc& d) {
 }
 static u32 buildMany(vector<Pipeline*>& todo) {
     std::mutex m; string errors; u32 failed = 0;
-    jobs::parallelFor(u32(todo.size()), 1, [&](u32 i) { string e; if (!build(*todo[i], e)) { std::lock_guard l(m); failed++; if (errors.find(e) == string::npos) errors += e + "\n"; } });
+    jobs::parallelFor(u32(todo.size()), 1, [&](u32 i) { string e; const bool good = build(*todo[i], e); lib.built++; if (!good) { std::lock_guard l(m); failed++; if (errors.find(e) == string::npos) errors += e + "\n"; } });
     lib.error = errors; if (failed) CORE_ERROR("shader errors:\n%s", errors.c_str());
     return failed;
 }
@@ -124,11 +132,11 @@ static bool collect(u32& done) {
     done = 0; if (!lib.worker.joinable()) return true; if (!lib.workerDone) return false; lib.worker.join();
     for (auto& [p, n] : lib.work) { p->deps = std::move(n->deps); p->project = n->project; if (n->pso) { if (p->pso) deferRelease(p->pso); p->pso = std::move(n->pso); done++; } } lib.work.clear(); return true;
 }
-u32 shadersCompiling() { return lib.worker.joinable() ? u32(lib.work.size()) : 0; }
+u32 shadersCompiling(f32* part) { if (part) *part = lib.work.empty() ? 1.f : f32(lib.built) / f32(lib.work.size()); return lib.worker.joinable() ? u32(lib.work.size()) : 0; }
 u32 reloadChangedShaders(bool look) {
     u32 done = 0; if (!lib.create || !collect(done) || !look) return done; hash_map<string, u64> times; const string project = fs::absolute(projectFile());
     for (auto& p : lib.pipelines) { bool stale = !p->project.empty() && p->project != project; for (auto& [f, t] : p->deps) { auto it = times.find(f); if (it == times.end()) it = times.emplace(f, fs::modifiedTime(f)).first; if (it->second != t) { stale = true; break; } } if (stale && p->pso) { auto n = std::make_unique<Pipeline>(*p); n->pso.Reset(); lib.work.push_back({p.get(), std::move(n)}); } }
-    if (lib.work.empty()) return done; lib.workerDone = false;
+    if (lib.work.empty()) return done; lib.workerDone = false; lib.built = 0;
     lib.worker = std::thread([] { f64 t = timeSeconds(); vector<Pipeline*> todo; for (auto& w : lib.work) todo.push_back(w.second.get()); u32 failed = buildMany(todo); CORE_INFO("reloaded %zu pipelines in %.2f s%s", todo.size() - failed, timeSeconds() - t, failed ? " (with errors, old versions kept)" : ""); lib.workerDone = true; }); return done;
 }
 void setProjectShaders(const string& file) { std::lock_guard l(lib.projectMutex); lib.project = file; }

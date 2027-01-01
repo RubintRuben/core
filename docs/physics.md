@@ -1,7 +1,7 @@
 # Physics and path finding
 
 `RigidBody` (motion Dynamic, Kinematic = moved by code or a cutscene and pushes others, Static) + `Collider` (Auto takes the model: hull for moving, mesh for fixed things). `mass=0` computes it from the volume. `sensor=true` is a trigger that calls `onCollision`. `Collider.layer` 0..31 and `collidesWith` (bit mask) decide who touches whom. `ccd=true` for bullets.
-A `Collider` without a `RigidBody` may be moved by code, a cutscene or its parent (doors, lifts): the solid part follows in the same frame.
+The shape of a mesh keeps what can be felt: it is simplified to within a few millimetres, so detailed models cost no more than plain ones. A `Collider` without a `RigidBody` may be moved by code, a cutscene or its parent (doors, lifts): the solid part follows in the same frame.
 
 ```core
 scene.new

@@ -3,6 +3,7 @@
 #include "app/project.h"
 #include <map>
 #include "platform/platform.h"
+#include "base/file.h"
 #include "physics/physics.h"
 #include "nav/nav.h"
 #include "scene/streaming.h"
@@ -43,12 +44,12 @@ public:
     Project project; World world; std::unique_ptr<Window> window; std::unique_ptr<Renderer> renderer; std::unique_ptr<Physics> physics; std::unique_ptr<Nav> nav; std::unique_ptr<Audio> audio; std::unique_ptr<Streaming> streaming; Timelines timelines; GameModule game;
     View editView; float2 viewOrigin; u32 viewW = 0, viewH = 0; bool gameFocus = true; // set by the editor every frame
     u32 vramLimitMB = 0; /* pretend that the graphics card has only this much */ u64 trimMemory(f32 idle = 0, u64 want = ~0ull); // unloads models and textures that nothing in the scene uses; returns bytes. Happens by itself when the graphics card is nearly full
-    std::function<void()> onUi; string scenePath; f32 gameTime = 0, timeScale = 1, fps = 0, cpuMs = 0, worstMs = 0; /* longest frame since stats {reset} */ bool quitRequested = false, opening = false; /* a project is about to be opened: remote commands wait */ f32 shake = 0, shakeLeft = 0, shakeTotal = 1; void cut() { m_cut = true; } string pendingScene; bool pendingStop = false; /* both happen at the end of the simulation step, never inside game code */ AppDesc desc; View lastView; bool showGrid = true;
+    std::function<void()> onUi; string scenePath, m_lightOf = "?"; f32 gameTime = 0, timeScale = 1, fps = 0, cpuMs = 0, worstMs = 0; /* longest frame since stats {reset} */ bool quitRequested = false, opening = false; /* a project is about to be opened: remote commands wait */ f32 shake = 0, shakeLeft = 0, shakeTotal = 1; void cut() { m_cut = true; } string pendingScene; bool pendingStop = false; /* both happen at the end of the simulation step, never inside game code */ AppDesc desc; View lastView; bool showGrid = true;
 private:
     void swapWorld(const Json& scene, string path, f32 time, const std::function<void()>& before, const std::function<void()>& after, bool restored); void startServices(); void updateServices(bool leaving = false); void applyVolumes(); float3 viewer(); Entity m_lastCamera; // see services.cpp
-    u64 m_issuesSeen = 0; bool m_inSequence = false; void manageMemory(); f64 m_memoryNext = 0; bool m_memoryWarned = false; u32 m_autoLimit = 0; void simulate(f32 dt); void pollRemote(); void takeProjectFile(); void hotReload(); void renderFrame(f32 dt); void drawCover(f32 dt); f32 m_cover = 0, m_coverPart = 0; f64 m_coverEnd = 0; int m_coverQuiet = 0; bool m_covered = false, m_switching = false; u32 m_loadMost = 0; void apply(const HistoryStep& s, bool undo); bool initialised = false;
+    u64 m_issuesSeen = 0; bool m_inSequence = false; void manageMemory(); f64 m_memoryNext = 0; bool m_memoryWarned = false; u32 m_autoLimit = 0; void simulate(f32 dt); void pollRemote(); void takeProjectFile(); void hotReload(); void renderFrame(f32 dt); void drawCover(f32 dt); void drawLight(); f32 m_cover = 0, m_coverPart = 0; f64 m_coverEnd = 0; int m_coverQuiet = 0; bool m_covered = false, m_switching = false; u32 m_loadMost = 0; void apply(const HistoryStep& s, bool undo); bool initialised = false;
     struct Capture { string path; bool window; std::function<void(bool)> done; }; vector<Capture> m_captures; vector<std::function<bool()>> m_deferred; struct RemoteServer; std::unique_ptr<RemoteServer> m_remote; rhi::Texture m_frame;
-    Mode m_mode = Mode::Edit; Json m_snapshot; string m_snapshotScene; bool m_step = false, m_editing = false; f64 m_behind = 0, m_last = 0, m_nextCheck = 0; u64 m_sceneTime = 0, m_projectTime = 0; /* of the files as they were read or written */ f32 m_accumulator = 0; HistoryStep m_edit; vector<HistoryStep> m_undo, m_redo; u64 m_editRevision = 0, m_savedRevision = 0; u64 m_gameTime = 0; std::atomic<int> m_buildState{0}; std::unique_ptr<std::thread> m_builder; bool m_cut = true;
+    Mode m_mode = Mode::Edit; Json m_snapshot; string m_snapshotScene; bool m_step = false, m_editing = false; f64 m_behind = 0, m_last = 0, m_nextCheck = 0, m_checkUntil = 0; fs::Watcher m_watcher; u64 m_sceneTime = 0, m_projectTime = 0; /* of the files as they were read or written */ f32 m_accumulator = 0; HistoryStep m_edit; vector<HistoryStep> m_undo, m_redo; u64 m_editRevision = 0, m_savedRevision = 0; u64 m_gameTime = 0; std::atomic<int> m_buildState{0}; std::unique_ptr<std::thread> m_builder; bool m_cut = true;
     friend struct Commands;
 };
 CORE_API App* app(); // the running application

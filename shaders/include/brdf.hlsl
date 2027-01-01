@@ -11,8 +11,10 @@ float fresnelDielectric(float cosI, float eta) { // eta = n_incident / n_transmi
 float ggxD(float nh, float a2) { float d = (nh * a2 - nh) * nh + 1; return a2 / (PI * d * d); }
 float ggxG1(float nx, float a2) { return 2 * nx / (nx + sqrt(a2 + (1 - a2) * nx * nx)); }
 float ggxVis(float nv, float nl, float a2) { return 0.5 / max(nl * sqrt(nv * nv * (1 - a2) + a2) + nv * sqrt(nl * nl * (1 - a2) + a2), 1e-7); } // height correlated G / (4 nv nl)
-float2 envBrdf(float nv, float rough) { // Karis' analytic split sum: scale and bias on F0
-    float4 r = rough * float4(-1, -0.0275, -0.572, 0.022) + float4(1, 0.0425, 1.04, -0.04); float a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y; return float2(-1.04, 1.04) * a + r.zw;
+float2 envBrdf(float nv, float rough) { // how much of the light around is mirrored: scale and bias on F0. Fitted to the exact integral of the lobe below, at most 5 % off. The usual short formulas have a quarter of it on matt surfaces at flat angles: walls beside a window stayed dark
+    const float3 x = float3(1, nv, nv * nv), y = float3(1, sq(rough), sq(sq(rough)));
+    const float scale = dot(y, float3(dot(x, float3(0.055156, 1.2012, 31.708)), dot(x, float3(9.8, -7.8278, -26.273)), dot(x, float3(-7.029, 21.491, -6.0848)))) / dot(y, float3(dot(x, float3(1, 0.64568, 30.591)), dot(x, float3(8.151, 3.9391, -32.222)), dot(x, float3(-6.0654, 20.225, 29.298))));
+    const float bias = dot(y, float3(dot(x, float3(0.93869, -2.2294, 1.2985)), dot(x, float3(0.38414, 0.33041, -0.75324)), dot(x, float3(0.058317, -1.1028, 1.0907)))) / dot(y, float3(dot(x, float3(1, 0.2873, 13.761)), dot(x, float3(14.025, -42.745, 27.309)), dot(x, float3(16.319, 200.68, -112.52)))); return saturate(float2(scale, bias));
 }
 float3 specularAlbedo(float3 f0, float nv, float rough) { float2 ab = envBrdf(nv, rough); return f0 * ab.x + ab.y * saturate(50 * luminance(f0)); }
 float3 energyCompensation(float3 f0, float nv, float rough) { float2 ab = envBrdf(nv, rough); return 1 + f0 * (1 / max(ab.x + ab.y, 0.05) - 1); }

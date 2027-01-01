@@ -1,9 +1,8 @@
 // Spatio-temporal denoiser used when DLSS Ray Reconstruction is off or unavailable: temporal accumulation with
 // variance estimation followed by an edge aware a-trous filter. Works on demodulated lighting.
 #include "include/light.hlsl"
-struct Push { uint inDiffuse, inSpecular, depth, normal, material, motion, prevDepth, prevNormal; uint histDiffuse, histSpecular, outDiffuse, outSpecular, histMoments, outMoments, step, pass, guide, reservoir; };
+struct Push { uint inDiffuse, inSpecular, depth, normal, material, motion, prevDepth, prevNormal; uint histDiffuse, histSpecular, outDiffuse, outSpecular, histMoments, outMoments, step, pass, guide, pad; };
 ConstantBuffer<Push> g : register(b0);
-#define REUSED 2.0
 #define EXACT 1.04 // averages in 16 bits are off by a percent or two: that is not noise
 float lum(float3 c) { return luminance(c) * g_frame.exposure; }
 // Everything is averaged in linear, exposed light: compressing bright samples first would lose the energy of rare ones
@@ -29,9 +28,9 @@ float curvature(Texture2D<float> dT, Texture2D<float4> nT, int2 px, int2 size, f
     Texture2D<float> dT = ResourceDescriptorHeap[g.depth], pD = ResourceDescriptorHeap[g.prevDepth]; Texture2D<float2> mv = ResourceDescriptorHeap[g.motion]; RWTexture2D<float4> oD = ResourceDescriptorHeap[g.outDiffuse], oS = ResourceDescriptorHeap[g.outSpecular], oM = ResourceDescriptorHeap[g.outMoments]; RWTexture2D<uint2> oG = ResourceDescriptorHeap[g.guide];
     float depth = dT[px]; if (depth <= 0) { oD[px] = oS[px] = oM[px] = 0; oG[px] = 0; return; }
     float3 N = octDecode(nT[px].xy); float rough = mT[px].x; { uint2 o = uint2(round((octEncode(N) * 0.5 + 0.5) * 4095)); oG[px] = uint2(asuint(depth), o.x | (o.y << 12) | (uint(rough * 255 + 0.5) << 24)); }
-    if (g.step == 60 && rough >= 0.46 && mT[px].y <= 0 && mT[px].z <= 0 && !lampsReach(worldFromDepth(px, depth))) { oD[px] = oS[px] = oM[px] = 0; return; } // no lamps and no mirror: the sun and the light of the surroundings are not in here
+    if (g.step == 60 && rough >= 0.46 && mT[px].y <= 0 && mT[px].z <= 0) { oD[px] = oS[px] = oM[px] = 0; return; } // no mirror: the sun, the lamps and the light of the surroundings are not in here
     float4 d = iD[px], s = iS[px]; d.rgb = finite3(expose(d.rgb)); s.rgb = finite3(expose(s.rgb)); const float toNow = g_frame.exposure / g_frame.prevExposure;
-    float3 P = worldFromDepth(px, depth); float2 cur = float2(px) + 0.5, jit = 0, prevDiff = cur + mv[px], prevSpec; const float expected = mul(g_frame.prevView, float4(P, 1)).z * -1;
+    float3 P = worldFromDepth(px, depth); float2 cur = float2(px) + 0.5, jit = 0, prevDiff = cur + mv[px], prevSpec; const float expected = lastDepth(px, P);
     // The camera is shifted by a part of a pixel every frame. Following that shift would resample the history again and again and wash out all detail, so a pixel averages over its area instead.
     // Only at edges, where the pixel showed another surface in the last frame, the same point is looked up where it was then.
     { int2 t = clamp(int2(prevDiff), 0, size - 1); if (abs(pD[t] - expected) > 0.03 * expected + 0.02 || dot(octDecode(pN[t].xy), N) < 0.85) jit = g_frame.prevJitter - float2(g_frame.jitterX, g_frame.jitterY); } prevDiff += jit; prevSpec = prevDiff;
@@ -44,7 +43,7 @@ float curvature(Texture2D<float> dT, Texture2D<float4> nT, int2 px, int2 size, f
             float best = 1e9; const float2 ways[3] = {virt, virt + moved, cur + mv[px]}; const uint n = dot(moved, moved) > 0.01 ? 3 : 1; for (uint i = 0; i < n && n > 1; i++) { const float2 q = ways[i] + jit; if (any(q < 1) || any(q > float2(size) - 1)) continue; const float3 e = abs(hS.SampleLevel(s_clamp, q / size, 0).rgb * toNow - m1); const float w = max3(e) * (i == 0 ? 0.95 : 1); if (w < best) { best = w; prevSpec = q; } }
         }
     }
-    { float a = rough * rough + 0.01, turn = length(cross(normalize(P - g_frame.cameraPos.xyz), normalize(P - g_frame.prevCameraPos.xyz))); maxS = clamp(4 + a / max(turn * (1 + 2 * abs(turned) * depth * 0.25), 1e-5), 4, lerp(rough < 0.1 ? 8 : 16, rough > 0.4 ? g.step : 32, rough)); } // a highlight outlives its history when the view direction turns by more than the lobe
+    { float a = rough * rough + 0.01, turn = length(cross(normalize(P - g_frame.cameraPos.xyz), normalize(lastPlace(px, P) - g_frame.prevCameraPos.xyz))); maxS = clamp(4 + a / max(turn * (1 + 2 * abs(turned) * depth * 0.25), 1e-5), 4, lerp(rough < 0.1 ? 8 : 16, rough > 0.4 ? g.step : 32, rough)); } // a highlight outlives its history when the view direction turns by more than the lobe
     { const float moved = 1 - dot(octDecode(pN[clamp(int2(prevDiff), 0, size - 1)].xy), N); maxS = lerp(maxS, 1.5, saturate(moved * 500) * saturate(2 - rough * 10) * saturate(mT[px].y * 3)); } // running water: the waves of the last frames are not the waves of now
     float4 accD = 0, accS = 0, accM = 0, nearbyD = 0, nearbyS = 0, nearbyM = 0; float wD = 0, wS = 0, vD = 0, vS = 0;
     if (g_frame.historyValid) for (int k = 0; k < 2; k++) {
@@ -65,9 +64,7 @@ float curvature(Texture2D<float> dT, Texture2D<float4> nT, int2 px, int2 size, f
     float3 rd = lerp(hdr, d.rgb, 1 / nD), rs = lerp(hsr, s.rgb, 1 / nS); float ld = luminance(d.rgb), ls = luminance(s.rgb); float m2d = lerp(wD > 0.05 ? accM.x / wD : ld * ld, ld * ld, 1 / nD), m2s = lerp(wS > 0.05 ? accM.y / wS : ls * ls, ls * ls, 1 / nS);
     float vd = max(m2d - sq(luminance(rd)), 0), vs = max(m2s - sq(luminance(rs)), 0); vd = max(vd, nearD * saturate(1.5 - nD / 16)); vs = max(vs, nearS * saturate(1.5 - nS / 16)); // a few samples say little about the variance: the neighbours tell more
     vd = min(vd, 60000); vs = min(vs, 60000); if (!isFinite3(rd) || !isFinite3(rs) || !isFinite3(float3(vd, vs, m2d + m2s))) { rd = d.rgb; rs = s.rgb; vd = vs = m2d = m2s = 0; nD = nS = 1; } // one bad value would live in the history for ever
-    // Light found by reuse stays the same for many frames, so averaging those frames removes far less noise than their number suggests
-    float same = 1; if (g.reservoir != NO_INDEX) { Texture2D<uint4> r = ResourceDescriptorHeap[g.reservoir]; if (r[px].x != NO_INDEX) same = REUSED; }
-    oD[px] = float4(max(rd, 0), vd / max(nD / same, 1)); oS[px] = float4(max(rs, 0), vs / max(nS / same, 1)); oM[px] = float4(m2d, m2s, nD, nS);
+    oD[px] = float4(max(rd, 0), vd / max(nD, 1)); oS[px] = float4(max(rs, 0), vs / max(nS, 1)); oM[px] = float4(m2d, m2s, nD, nS);
 }
 // The first pass uses all of the 5x5 kernel, the wider ones every other sample like the squares of a chessboard. A sample costs three texture reads: depth, normal and roughness share one texel (the guide),
 // and the distance to the tangent plane is linear in screen space, so it needs no world position.
