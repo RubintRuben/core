@@ -11,12 +11,12 @@ namespace core::rhi {
 struct StageDesc { string entry, profile; };
 struct Pipeline {
     string file; vector<StageDesc> stages; vector<string> defines; bool compute = true; MeshPipelineDesc gfx; u64 key = 0; string project; /* the file that stood for project/custom.hlsl, empty when it is not used */
-    ComPtr<ID3D12PipelineState> pso; vector<std::pair<string, u64>> deps; // path + mtime at compile time
+    ComPtr<ID3D12PipelineState> pso; vector<std::pair<string, u64>> deps; /* path + mtime at compile time */ u32 used = 0; /* how often it was asked for since the last reload */
 };
 namespace {
 struct Library {
     std::mutex mutex; vector<std::unique_ptr<Pipeline>> pipelines; hash_map<u64, Pipeline*> byKey; HMODULE dxcDll = nullptr; DxcCreateInstanceProc create = nullptr; string error;
-    std::thread worker; std::atomic<bool> workerDone{false}; std::atomic<u32> built{0}; vector<std::pair<Pipeline*, std::unique_ptr<Pipeline>>> work; string project; std::mutex projectMutex;
+    std::thread worker; std::atomic<bool> workerDone{false}; std::atomic<u32> built{0}; vector<std::pair<Pipeline*, std::unique_ptr<Pipeline>>> work; std::unique_ptr<std::atomic<bool>[]> ready; /* one for each of them */ u32 swapped = 0; string project; std::mutex projectMutex;
 } lib;
 string projectFile() { std::lock_guard l(lib.projectMutex); return lib.project.empty() ? fs::join(g.desc.shaderDir, "include/custom_none.hlsl") : lib.project; }
 string sourceFile(const string& f) { return fs::absolute(f.size() > 1 && f[1] == ':' ? f : fs::join(g.desc.shaderDir, f)); }
@@ -116,9 +116,9 @@ Pipeline* graphicsPipeline(const MeshPipelineDesc& d) {
     p->stages.push_back(d.vs ? StageDesc{d.vs, "vs_6_6"} : StageDesc{d.ms, "ms_6_6"}); if (d.ps) p->stages.push_back({d.ps, "ps_6_6"});
     return add(std::move(p));
 }
-static u32 buildMany(vector<Pipeline*>& todo) {
+static u32 buildMany(vector<Pipeline*>& todo, std::atomic<bool>* ready = nullptr) {
     std::mutex m; string errors; u32 failed = 0;
-    jobs::parallelFor(u32(todo.size()), 1, [&](u32 i) { string e; const bool good = build(*todo[i], e); lib.built++; if (!good) { std::lock_guard l(m); failed++; if (errors.find(e) == string::npos) errors += e + "\n"; } });
+    jobs::parallelFor(u32(todo.size()), 1, [&](u32 i) { string e; const bool good = build(*todo[i], e); lib.built++; if (ready) ready[i].store(true, std::memory_order_release); if (!good) { std::lock_guard l(m); failed++; if (errors.find(e) == string::npos) errors += e + "\n"; } });
     lib.error = errors; if (failed) CORE_ERROR("shader errors:\n%s", errors.c_str());
     return failed;
 }
@@ -127,24 +127,26 @@ bool compilePipelines() {
     if (todo.empty()) return true;
     f64 t = timeSeconds(); u32 f = buildMany(todo); CORE_INFO("%zu pipelines ready in %.2f s", todo.size() - f, timeSeconds() - t); return f == 0;
 }
-// Copies are built on a thread of their own and swapped in between two frames, so the picture never stops
+// Copies are built on a thread of their own, those of the picture first, and each is swapped in between two frames as soon as it is ready: the picture never stops and changes long before the last one is done
 static bool collect(u32& done) {
-    done = 0; if (!lib.worker.joinable()) return true; if (!lib.workerDone) return false; lib.worker.join();
-    for (auto& [p, n] : lib.work) { p->deps = std::move(n->deps); p->project = n->project; if (n->pso) { if (p->pso) deferRelease(p->pso); p->pso = std::move(n->pso); done++; } } lib.work.clear(); return true;
+    done = 0; if (!lib.worker.joinable()) return true; const bool all = lib.workerDone; if (all) lib.worker.join();
+    for (size_t i = 0; i < lib.work.size(); i++) { auto& [p, n] = lib.work[i]; if (!n || !lib.ready[i].load(std::memory_order_acquire)) continue; p->deps = std::move(n->deps); p->project = n->project; if (n->pso) { if (p->pso) deferRelease(p->pso); p->pso = std::move(n->pso); lib.swapped++; } n.reset(); }
+    if (all) { done = lib.swapped; lib.swapped = 0; lib.work.clear(); } return all;
 }
 u32 shadersCompiling(f32* part) { if (part) *part = lib.work.empty() ? 1.f : f32(lib.built) / f32(lib.work.size()); return lib.worker.joinable() ? u32(lib.work.size()) : 0; }
 u32 reloadChangedShaders(bool look) {
     u32 done = 0; if (!lib.create || !collect(done) || !look) return done; hash_map<string, u64> times; const string project = fs::absolute(projectFile());
     for (auto& p : lib.pipelines) { bool stale = !p->project.empty() && p->project != project; for (auto& [f, t] : p->deps) { auto it = times.find(f); if (it == times.end()) it = times.emplace(f, fs::modifiedTime(f)).first; if (it->second != t) { stale = true; break; } } if (stale && p->pso) { auto n = std::make_unique<Pipeline>(*p); n->pso.Reset(); lib.work.push_back({p.get(), std::move(n)}); } }
-    if (lib.work.empty()) return done; lib.workerDone = false; lib.built = 0;
-    lib.worker = std::thread([] { f64 t = timeSeconds(); vector<Pipeline*> todo; for (auto& w : lib.work) todo.push_back(w.second.get()); u32 failed = buildMany(todo); CORE_INFO("reloaded %zu pipelines in %.2f s%s", todo.size() - failed, timeSeconds() - t, failed ? " (with errors, old versions kept)" : ""); lib.workerDone = true; }); return done;
+    if (lib.work.empty()) return done; std::stable_sort(lib.work.begin(), lib.work.end(), [](auto& a, auto& b) { return a.first->used > b.first->used; }); for (auto& p : lib.pipelines) p->used = 0;
+    lib.ready = std::make_unique<std::atomic<bool>[]>(lib.work.size()); lib.workerDone = false; lib.built = 0;
+    lib.worker = std::thread([] { f64 t = timeSeconds(); vector<Pipeline*> todo; for (auto& w : lib.work) todo.push_back(w.second.get()); u32 failed = buildMany(todo, lib.ready.get()); CORE_INFO("reloaded %zu pipelines in %.2f s%s", todo.size() - failed, timeSeconds() - t, failed ? " (with errors, old versions kept)" : ""); lib.workerDone = true; }); return done;
 }
 void setProjectShaders(const string& file) { std::lock_guard l(lib.projectMutex); lib.project = file; }
 bool checkShader(const string& file, const char* entry, string& error) { Pipeline p; p.file = file; StageDesc s{entry, "cs_6_6"}; u64 h = kEngineVersion; vector<string> files; hashFile(sourceFile(file), h, files); vector<u8> code; return compileStage(p, s, h, code, error); }
 string shaderDir() { return g.desc.shaderDir; }
 const string& lastShaderError() { return lib.error; }
-ID3D12PipelineState* pso(Pipeline* p) { if (!p->pso) { string e; CORE_CHECK(build(*p, e), "%s", e.c_str()); } return p->pso.Get(); }
+ID3D12PipelineState* pso(Pipeline* p) { p->used++; if (!p->pso) { string e; CORE_CHECK(build(*p, e), "%s", e.c_str()); } return p->pso.Get(); }
 bool exportShaders(const string& dir) { // copies the compiled code of every pipeline for a packaged game
-    if (lib.worker.joinable()) { lib.worker.join(); lib.workerDone = false; for (auto& [p, n] : lib.work) { p->deps = std::move(n->deps); p->project = n->project; if (n->pso) p->pso = n->pso; } lib.work.clear(); } fs::createDirectories(dir); for (auto& p : lib.pipelines) { u64 h = kEngineVersion; vector<string> files; hashFile(sourceFile(p->file), h, files); for (auto& s : p->stages) { vector<u8> code; string err; if (!compileStage(*p, s, h, code, err)) { CORE_ERROR("%s", err.c_str()); return false; } if (!fs::writeFile(fs::join(dir, format("%016llx.dxil", shippedKey(*p, s))), code.data(), code.size())) return false; } } return true;
+    if (lib.worker.joinable()) { lib.worker.join(); lib.workerDone = false; for (auto& [p, n] : lib.work) { if (!n) continue; p->deps = std::move(n->deps); p->project = n->project; if (n->pso) p->pso = n->pso; } lib.work.clear(); } fs::createDirectories(dir); for (auto& p : lib.pipelines) { u64 h = kEngineVersion; vector<string> files; hashFile(sourceFile(p->file), h, files); for (auto& s : p->stages) { vector<u8> code; string err; if (!compileStage(*p, s, h, code, err)) { CORE_ERROR("%s", err.c_str()); return false; } if (!fs::writeFile(fs::join(dir, format("%016llx.dxil", shippedKey(*p, s))), code.data(), code.size())) return false; } } return true;
 }
 } // namespace core::rhi

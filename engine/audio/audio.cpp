@@ -103,7 +103,7 @@ Audio::Audio() {
 Audio::~Audio() { stop(); while (m->building) std::this_thread::yield(); if (m->ok) { while (!m->sounds.empty()) m->drop(m->sounds.size() - 1); for (auto& [p, s] : m->keep) if (s) ma_sound_uninit(s.get()); ma_node_uninit(m->reverb.get(), nullptr); for (auto& b : m->buses) ma_node_uninit(b->n.get(), nullptr); ma_node_uninit(m->limiter.get(), nullptr); ma_engine_uninit(&m->engine); } s_audio = nullptr; }
 bool Audio::available() const { return m->ok; } void Audio::setTraced(bool on) { m->trace = on; } bool Audio::traced() const { return m->trace; } Audio::Room Audio::room() const { return m->room; }
 void Audio::start(World& w) { for (size_t i = m->sounds.size(); i-- > 0;) if (!m->sounds[i]->music) m->drop(i); m->running = true; m->roomKnown = false; m->since = 1; w.each<AudioSource>([&](Entity e, AudioSource& a) { if (a.playOnStart) setPlaying(e, true); }); } // music goes on from one scene to the next
-void Audio::stop() { if (!m->ok) return; while (!m->sounds.empty()) m->drop(m->sounds.size() - 1); for (auto& b : m->buses) { b->volume = 1; b->muffle = 0; } m->choices.clear(); m->soaks.clear(); m->reverb->wipe = true; m->running = false; }
+void Audio::stop() { if (!m->ok) return; while (!m->sounds.empty()) m->drop(m->sounds.size() - 1); for (auto& b : m->buses) { b->volume = 1; b->muffle = 0; } m->limiter->mic.amount = 0; m->choices.clear(); m->soaks.clear(); m->reverb->wipe = true; m->running = false; }
 void Audio::setPlaying(Entity e, bool on) { if (!m->ok) return; if (Sound* s = m->of(e)) { if (on) { ma_sound_seek_to_pcm_frame(s->s.get(), 0); ma_sound_start(s->s.get()); s->asleep = false; s->tail = 0; s->fade = 1; } else { s->leaving = true; s->fadeSpeed = -30; } return; } if (on) if (std::find(m_wanted.begin(), m_wanted.end(), e) == m_wanted.end()) m_wanted.push_back(e); }
 bool Audio::playing(Entity e) const { if (std::find(m_wanted.begin(), m_wanted.end(), e) != m_wanted.end()) return true; Sound* s = m->of(e); return s && (s->asleep || ma_sound_is_playing(s->s.get())); }
 void Audio::update(World& w, float3 at, quat r, f32 dt) {
@@ -139,5 +139,6 @@ bool Audio::saveRecording(string_view path, f32& seconds, f32& peak) {
     m->recording = false; auto r = std::exchange(m->recorded, {}); seconds = r.size() / 96000.f; peak = 0; for (i16 s : r) peak = max(peak, std::abs(f32(s)) / 32767); u32 n = u32(r.size() * 2); vector<u8> f(44 + n); auto u4 = [&](size_t at, u32 v) { memcpy(&f[at], &v, 4); };
     memcpy(&f[0], "RIFF", 4); u4(4, 36 + n); memcpy(&f[8], "WAVEfmt ", 8); u4(16, 16); u4(20, 1 | 2 << 16); u4(24, 48000); u4(28, 192000); u4(32, 4 | 16 << 16); memcpy(&f[36], "data", 4); u4(40, n); if (n) memcpy(&f[44], r.data(), n); return fs::writeFile(path, f.data(), f.size());
 }
+void Audio::microphone(f32 v) { if (m->ok) m->limiter->mic.amount = saturate(v); }
 void Audio::setMasterVolume(f32 v) { if (m->ok) ma_engine_set_volume(&m->engine, v); }
 } // namespace core

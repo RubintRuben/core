@@ -136,8 +136,10 @@ ModelAsset* buildModel(string_view name, ImportScene s) {
     ModelAsset* a = model("mem:" + string(name)); m.inFlight++; a->loading = true; auto sp = std::make_shared<ImportScene>(std::move(s));
     jobs::background([a, sp] { ModelResult r{a, false}; r.ok = cookModel(*sp, "", m.cfg.cacheDir, r.data, r.error); finishModel(r); }); return a;
 }
-ModelAsset* buildModel(string_view name, std::function<ImportScene()> make) {
-    ModelAsset* a = model("mem:" + string(name)); m.inFlight++; a->loading = true; jobs::background([a, make = std::move(make)] { ModelResult r{a, false}; ImportScene s = make(); r.ok = cookModel(s, "", m.cfg.cacheDir, r.data, r.error); finishModel(r); }); return a;
+ModelAsset* buildModel(string_view name, std::function<ImportScene()> make, u64 key) {
+    ModelAsset* a = model("mem:" + string(name)); if (key && a->content == key && a->state == AssetState::Ready && !a->loading) { m.changed.push_back(a); return a; } a->content = key; m.inFlight++; a->loading = true;
+    jobs::background([a, make = std::move(make), key] { ModelResult r{a, false}; string file; if (key) { file = fs::join(m.cfg.packaged ? fs::localAppData() + "/ground" : m.cfg.cacheDir, format("%016llx.cmodel", hashCombine(key, kImportVersion))); if (fs::exists(file) && readModel(file, r.data)) { used(file); r.ok = true; finishModel(r); return; } }
+        ImportScene s = make(); r.ok = cookModel(s, "", m.cfg.cacheDir, r.data, r.error); if (r.ok && key) { if (m.cfg.packaged) fs::createDirectories(fs::parent(file)); writeModel(file, r.data); } finishModel(r); }); return a;
 }
 TextureAsset* buildTexture(string_view name, Image img, TextureUsage u) {
     TextureAsset* a = texture("mem:" + string(name), u); m.inFlight++; auto sp = std::make_shared<Image>(std::move(img)); jobs::background([a, sp, u] { TextureResult r{a, false}; vector<u8> b = cookTexture(*sp, u); r.ok = uploadTexture(b, a->path, r); std::lock_guard l(m.mutex); m.doneTextures.push_back(std::move(r)); }); return a;

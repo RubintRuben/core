@@ -1,5 +1,19 @@
 # Changes
 
+## 0.7.1
+
+- Starting a level again (after dying, for example) no longer freezes: the longest picture takes 76 ms, and its light stays
+- Big levels open faster: the finished pieces of a terrain are kept on disk
+- A shader that is edited while the engine runs: what the picture shows is compiled first and changes long before the last one is done
+- No bright squares in what polished shelves and other shiny things mirror
+- Rain: thinner, finer streaks
+- Leaves, edges and other fine things cost less: threads on the graphics card no longer wait for each other while they look up bounced light
+- Body cameras: `PostProcess.rollingShutter`, `videoCompression`, `videoSharpness`, `lensDirt`, `lensDrops`, and `audio().microphone()` for the sound that goes with it
+- `Skeleton` moves the bones of a model by code, `game::bones` tells where they are at rest
+- Characters walk over mounds, roots and stones at an even pace: uphill as fast as on the level, no jump at the crest, and nothing loose below their feet throws them any more. Steps no longer make them faster at high frame rates
+- The lens of `PostProcess`: a soft round edge that ends in orange (`lensRim`), a stronger blur towards it (`lensBlur`)
+- `CharacterController.velocity` is the way that was really travelled: nobody runs on the spot in front of a wall any more, and steps on stairs do not make it jump
+
 ## 0.7.0
 
 - Faster: outside in a big house scene 90 instead of 56 pictures a second, inside 117 instead of 107 (RTX 2060 SUPER, DLSS Balanced, 1166x678). While light is still being learned it only takes the time that is left, so a new level no longer stutters

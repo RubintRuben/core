@@ -200,7 +200,7 @@ groupshared float3 gs_p[4], gs_lamps[4], gs_albedo[4], gs_glow[4]; groupshared f
 }
 
 // outA: light on the surface; outB: light of the wide highlight, w = how open the place is
-// Neighbours see almost the same light, and looking it up is what costs: four pixels on one flat piece of surface ask together, at edges and between leaves each for itself (`singles`), in a pass of their own: threads that wait for others in their group keep the place of those that have something to do.
+// Neighbours see almost the same light, and looking it up is what costs: four pixels on one flat piece of surface ask together, at edges and between leaves those that do belong together, two or three or each for itself (`singles`), in a pass of their own: threads that wait for others in their group keep the place of those that have something to do.
 // Bumps, gaps and edges stay sharp, those every pixel works out on its own
 #define ANSWERS g.rad
 #define SINGLES g.list
@@ -216,12 +216,13 @@ Spot1 spotAt(uint2 px) {
     Spot1 o = (Spot1)0; if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return o; Texture2D<float> dT = ResourceDescriptorHeap[g.depth]; o.depth = dT[px]; if (o.depth <= 0) return o; Texture2D<float4> nT = ResourceDescriptorHeap[g.normal], mT = ResourceDescriptorHeap[g.material]; const float4 nn = nT[px], m = mT[px];
     o.N = octDecode(nn.xy); o.G = octDecode(nn.zw); o.P = worldFromDepth(px, o.depth); o.rough = m.x; o.metal = m.y; float ior; unpackIor(m.w, m.y, ior, o.leaf); o.live = isLive(px); return o;
 }
-Answer answer(uint2 px, bool four) {
-    Spot1 o = spotAt(px); if (four) { for (uint k = 1; k < 4; k++) { const Spot1 e = spotAt(px + uint2(k & 1, k >> 1)); o.N += e.N; o.G += e.G; o.P += e.P; o.rough += e.rough; o.metal += e.metal; o.leaf += e.leaf; o.depth += e.depth; } o.N = normalize(o.N + 1e-4); o.G = normalize(o.G + 1e-4); o.P /= 4; o.rough /= 4; o.metal /= 4; o.leaf /= 4; o.depth /= 4; }
-    const float3 P = o.P, N = o.N, G = o.G, V = normalize(g_frame.cameraPos.xyz - P); const float leaf = o.leaf; const bool still = !o.live; const uint2 row = four ? px >> 1 : px; const bool mark = ((row.x + row.y * 3 + g_frame.frameIndex) & (four ? 3 : 7)) == 0; const StoredInfo info = storedInfo(); const Highlight shine = highlightOf(N, V, o.rough, o.metal);
+Answer answer(uint2 q, uint who) { // q: a square of two by two pixels, who: which of them ask, one bit each
+    Spot1 o = (Spot1)0; uint n = 0, first = 0; for (uint k = 0; k < 4; k++) { if (!(who >> k & 1)) continue; const Spot1 e = spotAt(q * 2 + uint2(k & 1, k >> 1)); if (!n++) { o = e; first = k; continue; } o.N += e.N; o.G += e.G; o.P += e.P; o.rough += e.rough; o.metal += e.metal; o.leaf += e.leaf; o.depth += e.depth; }
+    const bool four = who == 15; if (n > 1) { const float part = 1.0 / n; o.N = normalize(o.N + 1e-4); o.G = normalize(o.G + 1e-4); o.P *= part; o.rough *= part; o.metal *= part; o.leaf *= part; o.depth *= part; }
+    const float3 P = o.P, N = o.N, G = o.G, V = normalize(g_frame.cameraPos.xyz - P); const float leaf = o.leaf; const bool still = !o.live; const uint2 row = four ? q : q * 2 + uint2(first & 1, first >> 1); const bool mark = ((row.x + row.y * 3 + g_frame.frameIndex) & (four ? 3 : 7)) == 0; const StoredInfo info = storedInfo(); const Highlight shine = highlightOf(N, V, o.rough, o.metal);
     Answer r = (Answer)0; float4 c = 0; if (still && leaf <= 0) { c = storedBoth(info, P, G, r.lean, r.detail, mark, false); r.known = c.w; } /* grass and leaves: what is in the air around them */ r.fresh = !still ? 0 : lerp(g.learning & 1 ? 1 : 0, g_fresh, r.known);
     const Places near = placesOf(P, leaf > 0 ? V : G, V, N, r.known < 0.99 && leaf <= 0); const float3 wide = ask(near, g.light, N, N); r.base = wide; if (leaf > 0) { r.base += ask(near, g.light, -G, -G) * leaf * float3(1.25, 1.15, 0.4); r.shine = wide; /* grass and leaves are rough, and there are very many of them */ } else r.shine = lerp(shine.wide < 1 ? lerp(ask(near, g.shine, shine.main, N), wide, shine.wide) : wide, ask(near, g.shine, shine.flat, N), shine.share);
-    if (still && leaf <= 0) { if (r.detail < 1 && ((row.x + row.y * 2 + g_frame.frameIndex) & (four ? 1 : 3)) == 0) { const float3 open1 = openSide(P, G, V, max(0.003, o.depth * 0.0007)); pieceAdd(info, open1, G, true); if (r.known < 1) pieceAdd(info, open1, G, false); }
+    if (still && leaf <= 0) { if (r.detail < 1 && ((row.x + row.y * 2 + g_frame.frameIndex) & (four ? 1 : 3)) == 0) { const float3 open1 = openSide(P, G, V, max(0.003, o.depth * 0.0007)); if (o.depth * g_frame.pixelSpread * 2.5 < sizeOfPiece(info, P, true)) pieceAdd(info, open1, G, true); /* further away nobody can see them, and on an open island they would fill the store within seconds */ if (r.known < 1) pieceAdd(info, open1, G, false); }
         if (r.known > 0) { r.light = c.rgb * (g_frame.exposure / LIGHT_SCALE); const float more = luminance(r.light) / max(luminance(ask(near, g.light, G, G)), 1e-9); /* far darker than the air: that is the light of the room next door */ r.shine *= lerp(1, more < 0.1 ? more * more * 10 : min(more, 4), r.known); } }
     r.live = liveBounce(P, leaf > 0 ? V : G, V, N, still && leaf <= 0); return r;
 }
@@ -234,15 +235,22 @@ void finish(uint2 px, Answer r) {
     d *= open; spc *= highlightOpen(open, max(dot(N, V), 0), o.rough); if (slow > 0.01) d = lerp(before1, d, lerp(1, 0.03, slow)); if (slowS > 0.01) spc = lerp(before2, spc, lerp(1, 0.03, slowS));
     oD[px] = float4(toHalf(d), 32); oS[px] = float4(toHalf(spc), open);
 }
-// The pixels that go alone: [0] how many, [1..3] groups for them, from [4] on which
+// The squares that are no single piece: [0] how many askers, [1..3] groups for them, from [4] on who: the square and which of its pixels
 [numthreads(1, 1, 1)] void singlesCount() { RWStructuredBuffer<uint> o = ResourceDescriptorHeap[SINGLES]; if (g.first) { o[1] = (o[0] + 63) / 64; o[2] = o[3] = 1; } else o[0] = 0; }
-[numthreads(8, 8, 1)] void fours(uint2 q : SV_DispatchThreadID) {
-    const uint wide = (uint(g_frame.renderW) + 1) / 2, high = (uint(g_frame.renderH) + 1) / 2; if (q.x >= wide || q.y >= high) return; Spot1 s[4]; uint k, there = 0; for (k = 0; k < 4; k++) { s[k] = spotAt(q * 2 + uint2(k & 1, k >> 1)); if (s[k].depth > 0) there++; }
-    bool four = there == 4; /* leaves let light through: turned this way or that, they get about the same of it */ bool leaves = there == 4; for (k = 0; k < 4; k++) { four = four && s[k].leaf <= 0; leaves = leaves && s[k].leaf > 0 && s[k].live == s[0].live && distance(s[k].P, s[0].P) < 0.1 + 0.02 * s[0].depth; } const bool plain = s[0].rough > 0.45 && s[0].metal < 0.3; for (k = 1; k < 4 && four; k++) four = s[k].live == s[0].live && s[k].leaf <= 0 && dot(s[k].G, s[0].G) > 0.94 && abs(dot(s[k].P - s[0].P, s[0].G)) < 0.006 + 0.004 * s[0].depth && abs(s[k].rough - s[0].rough) < 0.2 && abs(s[k].metal - s[0].metal) < 0.2 && dot(s[k].N, s[0].N) > (plain ? 0.6 : 0.99);
-    RWStructuredBuffer<Packed> a = ResourceDescriptorHeap[ANSWERS]; if (four || leaves) { a[q.x + q.y * wide] = pack(answer(q * 2, true)); return; } a[q.x + q.y * wide].v[8] = ALONE; if (!there) return;
-    RWStructuredBuffer<uint> o = ResourceDescriptorHeap[SINGLES]; uint at; InterlockedAdd(o[0], there, at); for (k = 0; k < 4; k++) if (s[k].depth > 0) o[4 + at++] = q.x * 2 + (k & 1) | (q.y * 2 + (k >> 1)) << 16;
+bool together(Spot1 a, Spot1 b) { // do they see the same light?
+    if (a.live != b.live || (a.leaf > 0) != (b.leaf > 0)) return false; if (a.leaf > 0) return distance(a.P, b.P) < 0.1 + 0.02 * a.depth; /* leaves let light through: turned this way or that, they get about the same of it */
+    return dot(a.G, b.G) > 0.94 && abs(dot(b.P - a.P, a.G)) < 0.006 + 0.004 * a.depth && abs(a.rough - b.rough) < 0.2 && abs(a.metal - b.metal) < 0.2 && dot(a.N, b.N) > (a.rough > 0.45 && a.metal < 0.3 ? 0.6 : 0.99);
 }
-[numthreads(64, 1, 1)] void singles(uint i : SV_DispatchThreadID) { StructuredBuffer<uint> o = ResourceDescriptorHeap[SINGLES]; if (i >= o[0]) return; const uint2 px = uint2(o[4 + i] & 0xFFFF, o[4 + i] >> 16); finish(px, answer(px, false)); }
+[numthreads(8, 8, 1)] void fours(uint2 q : SV_DispatchThreadID) {
+    const uint wide = (uint(g_frame.renderW) + 1) / 2, high = (uint(g_frame.renderH) + 1) / 2; if (q.x >= wide || q.y >= high) return; Spot1 s[4]; uint k, j, who[4] = { 0, 0, 0, 0 }, askers = 0; for (k = 0; k < 4; k++) s[k] = spotAt(q * 2 + uint2(k & 1, k >> 1));
+    for (k = 0; k < 4; k++) { if (s[k].depth <= 0) continue; for (j = 0; j < k; j++) if (who[j] && together(s[j], s[k])) break; who[j] |= 1u << k; if (j == k) askers++; }
+    RWStructuredBuffer<Packed> a = ResourceDescriptorHeap[ANSWERS]; if (who[0] == 15) { a[q.x + q.y * wide] = pack(answer(q, 15)); return; } a[q.x + q.y * wide].v[8] = ALONE; if (!askers) return;
+    RWStructuredBuffer<uint> o = ResourceDescriptorHeap[SINGLES]; uint at; InterlockedAdd(o[0], askers, at); for (k = 0; k < 4; k++) if (who[k]) o[4 + at++] = q.x | q.y << 14 | who[k] << 28;
+}
+[numthreads(64, 1, 1)] void singles(uint i : SV_DispatchThreadID) {
+    StructuredBuffer<uint> o = ResourceDescriptorHeap[SINGLES]; if (i >= o[0]) return; const uint v = o[4 + i]; uint who = v >> 28, k; const uint2 q = uint2(v & 0x3FFF, v >> 14 & 0x3FFF);
+    const Answer r = answer(q, who); for (k = 0; k < 4; k++) if (who >> k & 1) finish(q * 2 + uint2(k & 1, k >> 1), r);
+}
 [numthreads(8, 8, 1)] void apply(uint2 px : SV_DispatchThreadID) {
     if (px.x >= uint(g_frame.renderW) || px.y >= uint(g_frame.renderH)) return; StructuredBuffer<Packed> a = ResourceDescriptorHeap[ANSWERS]; const Packed p = a[px.x / 2 + px.y / 2 * ((uint(g_frame.renderW) + 1) / 2)]; if (p.v[8] != ALONE) { finish(px, unpack(p)); return; }
     Texture2D<float> dT = ResourceDescriptorHeap[g.depth]; if (dT[px] <= 0) { RWTexture2D<float4> oD = ResourceDescriptorHeap[g.outA], oS = ResourceDescriptorHeap[g.outB]; oD[px] = 0; oS[px] = 0; }

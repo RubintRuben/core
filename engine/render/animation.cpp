@@ -17,6 +17,11 @@ static void globals(const ModelData& m, const vector<Trs>& p, Pose& out) {
 }
 static void rest(const ModelData& m, vector<Trs>& p) { p.resize(m.nodes.size()); for (size_t i = 0; i < p.size(); i++) p[i] = {m.nodes[i].t, m.nodes[i].r, m.nodes[i].s}; }
 void restPose(const ModelData& m, Pose& out) { thread_local vector<Trs> p; rest(m, p); globals(m, p, out); }
+void placeBones(const ModelData& m, Skeleton& s, Pose& out) {
+    const size_t n = min(m.nodes.size(), out.nodes.size()); thread_local vector<mat4> was; thread_local vector<u8> set; was = out.nodes; set.assign(n, 0);
+    for (auto& b : s.bones) { if (b.node < 0 || size_t(b.node) >= n || m.nodes[size_t(b.node)].name != b.bone) { b.node = -1; for (size_t i = 0; i < n; i++) if (m.nodes[i].name == b.bone) { b.node = i32(i); break; } if (b.node < 0) continue; } out.nodes[size_t(b.node)] = composeTRS(b.position, b.rotation, b.scale); set[size_t(b.node)] = 1; }
+    for (bool again = true; again;) { again = false; for (size_t i = 0; i < n; i++) if (const i32 p = m.nodes[i].parent; !set[i] && p >= 0 && size_t(p) < n && set[size_t(p)]) { out.nodes[i] = out.nodes[size_t(p)] * (inverse(was[size_t(p)]) * was[i]); set[i] = 1; again = again || size_t(p) > i; } } // once is enough when parents come first
+}
 // ---- clips and blends "Idle@0; Walk@1.6; Run@5" ----
 struct Mix { const AnimClip *a = nullptr, *b = nullptr; f32 t = 0, duration = 0; bool phase = false; };
 static Mix resolve(const ModelData& m, const string& clip, f32 value) {

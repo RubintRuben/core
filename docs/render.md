@@ -58,7 +58,7 @@ add Puddle position=0,0,2 scale=2,.5,2 Decal={color:[.1,.1,.1],opacity:.6,roughn
 set Environment Environment={fogDensity:.01,volumetric:true} PostProcess={aperture:1.4,focusDistance:5,motionBlur:.5}
 add Mist position=0,1,-5 scale=12,3,12 FogVolume={density:.15}
 ```
-A body or helmet camera: `PostProcess={lensDistortion:.8,lensRim:.6,lensBlur:.6,videoNoise:.6,chromaticAberration:.3}` (each 0..1): bent wide picture, black ring of the lens, soft corners, noise of a small sensor. Use it with a wide `Camera.fov` (90 and more).
+A body or helmet camera: `PostProcess={lensDistortion:.8,lensRim:.6,lensBlur:.6,videoNoise:.6,chromaticAberration:.3}` (each 0..1): bent wide picture, round dark edge of the lens that ends in orange, blurred corners, noise of a small sensor. More of the kind: `rollingShutter` (the picture leans and wobbles while the camera turns or shakes), `videoCompression` (blocks and soft colours, more while it moves), `videoSharpness` (bright and dark lines along edges), `lensDirt` (smears that catch light), `lensDrops` (rain on the glass; let the game lower it under a roof). `audio().microphone(.85f)` makes the sound fit. Use it with a wide `Camera.fov` (90 and more).
 `p->emit(200)` from code. Particles are simulated on the graphics card, a million is possible; big transparent ones close to the camera are what costs. They are lit by all lamps with shadows (`lit`), are not visible in reflections. A `Decal` projects along its local -Y through the box given by the scale: blood, dirt, puddles, bullet holes.
 
 ## Quality and upscaling

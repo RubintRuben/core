@@ -25,7 +25,7 @@ public:
     AABB houses(World& w) const; // around everything that is built: no plants, no ground
     bool takeTouched(float4& s) { if (m_touched.empty()) return false; s = m_touched.front(); m_touched.erase(m_touched.begin()); return true; } // where light that is kept has to be worked out again
     u32 liveLamps(u32 out[4], float3 eye, f32* share = nullptr) const; u32 changes = 0; /* places whose light had to be worked out again so far */ bool settleLamps = false, paused = false; /* the time of the game stands still: nobody has come to rest because of that */ f32 dimLux = .5f; /* less than this cannot be seen beside the rest of the picture */ f32 learning = 1; /* how quickly the kept light follows just now, 1 = every piece in every other picture */ // the four that matter most of those that move or change
-    bool ready() const { return m_queue.empty() && m_calm > .3f && m_treesCalm > .3f; } // nothing has been added for a while
+    bool ready() const { return m_queue.empty() && m_calm > .12f && m_treesCalm > .12f; } // nothing has been added for a while
     // Light that is kept (Renderer::stored) belongs to the things and lamps that stand still. Each has a key made of what it is and where; what appears or vanishes changes the light around it
     struct Kept { u64 key = 0; float4 at; }; // at.w: how far around it something changes
     vector<Kept> kept() const; void keep(bool on) { m_keeping = on; m_delta.clear(); } void keepInstead(const vector<Kept>& before); // the light belongs to these

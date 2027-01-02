@@ -9,6 +9,7 @@ CORE_API void quit();                        // closes the game (stops play mode
 CORE_API const string& currentScene();
 CORE_API Entity spawn(World& w, string_view prefabOrModel, float3 position, quat rotation = {}); // a .prefab file, a model file or core:<shape>
 CORE_API f32 time(); CORE_API void setTimeScale(f32 s); CORE_API f32 timeScale(); // seconds since play started; 0 = paused
+struct BoneRest { string name; i32 parent = -1; float3 position; quat rotation; }; CORE_API const vector<BoneRest>& bones(World& w, Entity e); // of its model at rest, in the space of the entity; empty until the model is loaded. Move them with the component Skeleton
 CORE_API Entity camera();                    // the active camera entity
 CORE_API void cameraRay(float2 uiPos, float3& origin, float3& direction); // position in ui units, e.g. ui::mouse()
 // The whole state of the running scene: everything that differs from the scene file, also in SubScenes and in the terrain. Own components are saved by their registered fields.

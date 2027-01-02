@@ -128,6 +128,10 @@ void App::focus(Entity e) { world.updateTransforms(); AABB b = renderer->scene()
 namespace game {
 void loadScene(string_view p) { s_app->pendingScene = p; } void restart() { s_app->pendingScene = s_app->scenePath; } const string& currentScene() { return s_app->scenePath; }
 void quit() { if (s_app->desc.editor) s_app->pendingStop = true; else s_app->quitRequested = true; }
+const vector<BoneRest>& bones(World& w, Entity e) {
+    static const vector<BoneRest> none; static hash_map<string, std::pair<u32, vector<BoneRest>>> all; auto* r = w.get<MeshRenderer>(e); if (!r || r->model.path.empty()) return none; ModelAsset* a = assets::model(r->model.path); if (a->state != AssetState::Ready) return none;
+    auto& k = all[a->path]; if (k.second.empty() || k.first != a->version) { k.first = a->version; k.second.clear(); Pose p; restPose(a->data, p); for (size_t i = 0; i < a->data.nodes.size(); i++) { BoneRest b; float3 s; b.name = a->data.nodes[i].name; b.parent = a->data.nodes[i].parent; decomposeTRS(p.nodes[i], b.position, b.rotation, s); k.second.push_back(std::move(b)); } } return k.second;
+}
 f32 time() { return s_app->gameTime; } void setTimeScale(f32 s) { s_app->timeScale = max(s, 0.f); } f32 timeScale() { return s_app->timeScale; } Entity camera() { return s_app->activeCamera(); }
 void cameraRay(float2 p, float3& o, float3& d) { View v = s_app->cameraView(); v.width = max(s_app->viewW, 1u); v.height = max(s_app->viewH, 1u); f32 k = f32(v.height) / 1080; o = v.position; d = s_app->renderer->rayDirection(v, p.x * k, p.y * k); }
 void shake(f32 k, f32 t) { if (k >= s_app->shake || s_app->shakeLeft <= 0) { s_app->shake = k; s_app->shakeLeft = s_app->shakeTotal = max(t, .01f); } } void cut() { s_app->cut(); } bool inCutscene() { return s_app->timelines.cinematic(); }

@@ -7,6 +7,8 @@ Ray traced (default): walls muffle, sound comes around corners and through doors
 
 Buses are made by their name: sfx, music, voice exist. `setVolume(bus, v, seconds)`, `muffle(bus, 1)` like behind a door or under water, `duck("music", "voice", .5)`; the volumes of the player are in `ui::settingsMenu`.
 
+`audio().microphone(0..1)`: everything sounds as the small microphone of a body or action camera records it: no deep bass, dull treble, a level that it sets by itself. A shot drives it into its limit, then the rest is quiet for a moment.
+
 Checking without ears: `audio.record`, wait, `audio.record path=shots/a.wav` writes what the player hears; `audio play=x.wav here=true` plays like `playHere`; `audio` tells sounds, levels and what the rays found about the room.
 
 ```core

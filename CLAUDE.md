@@ -69,7 +69,7 @@ Entity references are ids or names; a name may be used before that entity exists
 
 ## Components
 
-Rendering: MeshRenderer Light Camera Environment PostProcess Decal FogVolume ParticleEmitter Terrain Foliage. Physics: RigidBody Collider CharacterController Joint Vehicle Wheel Ragdoll Water. Animation: Animator Bone IkTarget Timeline. Sound: AudioSource AudioListener ReverbZone (rooms echo by themselves, `docs/audio.md`). World: SubScene NavAgent Navigation NavArea NavLink. 2D: Camera2D Sprite SpriteAnimator Tilemap Light2D. Plus every component in `src/`.
+Rendering: MeshRenderer Light Camera Environment PostProcess Decal FogVolume ParticleEmitter Terrain Foliage. Physics: RigidBody Collider CharacterController Joint Vehicle Wheel Ragdoll Water. Animation: Animator Bone Skeleton IkTarget Timeline. Sound: AudioSource AudioListener ReverbZone (rooms echo by themselves, `docs/audio.md`). World: SubScene NavAgent Navigation NavArea NavLink. 2D: Camera2D Sprite SpriteAnimator Tilemap Light2D. Plus every component in `src/`.
 
 A visible thing that falls needs `MeshRenderer` + `RigidBody` (the collider is made from the model), a fixed one `MeshRenderer` + `Collider`.
 

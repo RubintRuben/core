@@ -17,7 +17,7 @@ struct ModelLodGpu { u32 mesh = 0, shadow = ~0u; /* what shadow maps draw, of pl
 struct ModelAsset {
     string path; AssetState state = AssetState::Loading; string error; ModelData data; // data.geometry is empty after the upload
     rhi::Buffer buffer; vector<MaterialAsset*> materials; vector<vector<ModelLodGpu>> lods; // [mesh][lod]
-    vector<std::pair<u32, u32>> geometryRanges; u32 version = 0; u64 sourceTime = 0, importTime = 0; vector<std::pair<string, u64>> files; /* textures and other files the model refers to, with their times */ bool loading = false, asleep = false; /* not in memory; asking for it again loads it */ f64 touched = 0;
+    vector<std::pair<u32, u32>> geometryRanges; u32 version = 0; u64 sourceTime = 0, importTime = 0, content = 0; vector<std::pair<string, u64>> files; /* textures and other files the model refers to, with their times */ bool loading = false, asleep = false; /* not in memory; asking for it again loads it */ f64 touched = 0;
 };
 
 namespace assets {
@@ -35,7 +35,7 @@ CORE_API const ComponentType& materialType(); // reflection of MaterialDesc
 
 // Assets made by code. Replacing an existing name updates everything that uses it.
 CORE_API ModelAsset* buildModel(string_view name, ImportScene scene); // returns the asset for "mem:<name>"
-CORE_API ModelAsset* buildModel(string_view name, std::function<ImportScene()> make); // make runs on a background thread
+CORE_API ModelAsset* buildModel(string_view name, std::function<ImportScene()> make, u64 key = 0); // make runs on a background thread. key: says what comes out of it; the same is not made twice, not even at the next start
 CORE_API TextureAsset* buildTexture(string_view name, Image image, TextureUsage usage);
 CORE_API TextureAsset* updateTexture(string_view name, u32 width, u32 height, span<const float4> texels); // new contents in the next picture
 CORE_API TextureAsset* updateTexture(string_view name, u32 width, u32 height, span<const u32> rgba8);

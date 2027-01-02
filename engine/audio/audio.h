@@ -16,6 +16,7 @@ public:
     void setPlaying(Entity e, bool on); bool playing(Entity e) const; void setMasterVolume(f32 v); bool available() const;
     void setVolume(string_view bus, f32 volume, f32 seconds = .1f); void muffle(string_view bus, f32 amount, f32 seconds = .1f); // 0 = clear, 1 = like through a door
     void duck(string_view bus, string_view by, f32 amount);                            // bus gets quieter while the other one plays; music under voice by 0.5 from the start
+    void microphone(f32 amount);                                                       // 0..1: everything sounds as the small microphone of a body or action camera records it. Off again when the game stops
     vector<string> buses() const; vector<string> playing() const; /* files that sound right now */ f32 level(string_view bus) const;                                                  // how loud it is right now, 0..1: for lips and lights
     void setTraced(bool on); bool traced() const;                                      // off: only direction and distance, for all sounds
     struct Room { f32 seconds = 0, level = 0, size = 0, open = 1; int voices = 0, traced = 0; f32 ms = 0, load = 0; /* share of one processor core that mixing takes, measured only headless */ }; Room room() const; // what the rays found around the listener

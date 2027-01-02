@@ -29,3 +29,7 @@ stop
 - IK: child with `IkTarget`: `Reach` (hand to a handle), `LookAt`, `Foot` (stairs, slopes). `weight` blends.
 - Tracks of a `Timeline`: `camera sound music video text fade bars timeScale shake`, for an entity `Name.position rotation scale visible lookAt at event`, and any field `Name.Component.field`. `"text": [[1, "Hello"]]` stays as long as it takes to read. Texts go through the translation. `sound: [[2, "assets/snd/door.wav"]]`. From code: `w.get<Timeline>(e)->play()`; the event `timeline.end` follows. With `cinematic` `game::inCutscene()` is true and Escape, Enter or B skips to the end, all values are then as after the last key.
 - Video (mp4, wmv, mov, avi): as `baseTexture` or emissiveTexture of a material it loops silently, `video: [[0, "assets/intro.mp4"]]` in a Timeline fills the screen with sound, `video::play(path, loop)` gives the sound to a screen in the world.
+
+## Bones moved by code
+
+`Skeleton={bones:[...]}` puts bones of the entity's model where your code says, after clips and IK: `w.get<Skeleton>(e)->bones = {{"Spine", position, rotation}, ...}` and `w.touch(e)` each update. Places are in the space of the entity, a bone that is not named follows its parent. `game::bones(w, e)` gives name, parent and place of every bone at rest (empty until the model is loaded). For bodies whose feet stand on the real ground and whose hands hold a real weapon; for a hand on a door handle `IkTarget` is less work.

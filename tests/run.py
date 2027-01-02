@@ -552,6 +552,18 @@ def test_vehicles():
     near([rider['at'][0], rider['at'][1] - platform['at'][1]], [platform['at'][0], .25], .12, 'the rider moves with the platform')
 
 
+def test_mounds():
+    """Small mounds are walked over at the same pace, without leaving the ground and without being thrown: neither by a crest, nor by something loose below the feet. What it was asked for is the fastest it ever goes"""
+    (P / 'src/hike.cpp').write_text('#include "core.h"\nusing namespace core;\nstruct Hike { float speed = 1.9f, air = 0, fast = 0, up = 0, high = 0; bool off = false; void update(World& w, Entity e, float dt) { auto* c = w.get<CharacterController>(e); float3 v = c->velocity; const float g = 1 - std::exp(-dt * 7.5f); v.x = lerp(v.x, 0.f, g); v.z = lerp(v.z, -speed, g); if (c->grounded) v.y = 0, off = false; else v.y -= 9.81f * dt, air += off ? dt : 0, off = true; const float3 a = w.position(e); physics().moveCharacter(w, e, v, dt); const float3 b = w.position(e); fast = max(fast, length(float2(b.x - a.x, b.z - a.z)) / dt); up = max(up, c->velocity.y); high = max(high, b.y); } };\nCORE_COMPONENT(Hike, CORE_FIELD(speed), CORE_FIELD(air, State{}), CORE_FIELD(fast, State{}), CORE_FIELD(up, State{}), CORE_FIELD(high, State{}))\n')
+    mounds = [f'entity.create Mound{x}{i} position={x * 3 + (i % 3 - 1) * .2},{-.55 + .05 * (i % 4)},{-1.6 - 1.7 * i} scale=3,{1.5 + .12 * (i % 3)},2.2 MeshRenderer.model=core:sphere Collider.shape=Mesh' for x in (-1, 0, 1) for i in range(9)]
+    loose = [f'entity.create Loose{i} position=3,.6,{-1 - .8 * i} scale=.12,.12,.12 MeshRenderer.model=core:sphere RigidBody.mass={m}' for i, m in enumerate([.02, .5, 2, .01] * 4)]
+    r = run('\n'.join(['code.build', 'scene.new', 'entity.create Floor position=0,-.5,0 scale=30,1,60 MeshRenderer.model=core:cube Collider={}', *mounds, *loose, *[f'entity.create {n} position={x},.05,1 CharacterController={{height:1.78,radius:.24,stepHeight:.32,maxSlope:52}} Hike.speed={v}' for n, x, v in (('Walker', -3, 1.9), ('Runner', 0, 4.6), ('Kicker', 3, 1.9))], 'play', 'wait 200', 'entity.get Runner', 'wait 340', 'entity.get Walker', 'entity.get Kicker', 'stop']))
+    got = dict(zip(('Runner', 'Walker', 'Kicker'), parts(r)))
+    for n, v, far in (('Walker', 1.9, -13.5), ('Runner', 4.6, -12), ('Kicker', 1.9, -13)):
+        h = got[n]['Hike']; assert got[n]['at'][2] < far, f'{n} is stuck: {got[n]["at"]}'
+        assert h.get('air', 0) < (.25 if v > 3 else .12), f'{n} leaves the ground: {h}'; assert h.get('up', 0) < .1 and h.get('high', 0) < .62, f'{n} is thrown up: {h}'; assert h.get('fast', 0) < v * 2.6, f'{n} is thrown: {h}'
+
+
 def test_stairs():
     """Characters climb stairs at every pace, also when the game speeds them up bit by bit; one that was put somewhere else goes on from there; a ray knows the material that it hits"""
     (P / 'src/climb.cpp').write_text('#include "core.h"\nusing namespace core;\nstruct Climb { float speed = 1.9f; bool soft = false; void update(World& w, Entity e, float dt) { auto* c = w.get<CharacterController>(e); float3 v = c->velocity; const float g = soft ? 1 - std::exp(-dt * 7.5f) : 1.f; v.x = lerp(v.x, 0.f, g); v.z = lerp(v.z, -speed, g); v.y = c->grounded ? 0.f : v.y - 9.81f * dt; physics().moveCharacter(w, e, v, dt); } };\nCORE_COMPONENT(Climb, CORE_FIELD(speed), CORE_FIELD(soft))\n')
@@ -563,6 +575,9 @@ def test_stairs():
     for n, c, far in (('hard', hard, -4.6), ('soft', soft, -4.0)): assert abs(c['at'][1] - 1.68) < .03 and far - 1.2 < c['at'][2] < far + .7, f'{n} should be at the top of the stairs: {c["at"]}'
     assert runner['at'][2] < -8, f'the runner should be far beyond the stairs: {runner["at"]}'
     assert slow['at'][2] < -5.9 and slow['at'][1] > 1.6, f'put on the top it should go on from there: {slow["at"]}'; assert hit['hit'] and hit['material'] == 0, hit
+    r = run('\n'.join(['scene.new', 'entity.create Floor position=0,-.5,0 scale=40,1,40 MeshRenderer.model=core:cube Collider={}', 'entity.create Wall position=-3,1,-3 scale=2,4,.4 MeshRenderer.model=core:cube Collider={}', 'entity.create Stuck position=-3,.05,0 CharacterController={} Climb={speed:1.9}', 'entity.create Free position=3,.05,0 CharacterController={} Climb={speed:1.9}', 'play', 'wait 240', 'entity.get Stuck', 'entity.get Free', 'stop']))
+    stuck, free = (c['CharacterController'].get('velocity', [0, 0, 0]) for c in parts(r))
+    assert abs(stuck[2]) < .3 and abs(free[2] + 1.9) < .15, f'velocity is the way that was really travelled: {stuck} in front of a wall, {free} in the open'
 
 
 def test_moving_colliders():
@@ -1641,6 +1656,26 @@ def test_shut():
     assert a.mean() > 60, f'daylight falls in at first: {a.mean():.0f}'
     assert b.max() <= 4, f'light stays in a closed room: {b.mean():.1f} of 255, {b.max():.0f} at most'
     return f'{a.mean():.0f} open, {b.mean():.2f} of 255 five seconds after it was closed'
+
+
+def test_again():
+    """The same scene started again keeps its light and is there at once"""
+    run('\n'.join(['mat assets/materials/grey.mat baseColor=.5,.5,.5,1 roughness=1'] + house('60') + ['add Lamp position=1,2.4,-1 Light={intensity:900}', 'save scenes/again.scene', 'open scenes/again.scene', 'cam position=-2.4,1.6,-2 rotation=-5,-120,0', 'wait 600', shot('again_a', 20), 'open scenes/again.scene', 'cam position=-2.4,1.6,-2 rotation=-5,-120,0', 'wait 3', shot('again_b')]))
+    a, b = (picture(WORK / f'again_{x}.png') for x in 'ab')
+    assert abs(a - b).mean() < 3, f'the light has started over: {a.mean():.1f} and {b.mean():.1f}, {abs(a - b).mean():.1f} apart'
+
+
+def test_bodycam():
+    """Everything that a body camera does to the picture can be seen, and nothing of it while it is off"""
+    look = ['scene.new', 'add Floor position=0,-.5,0 scale=40,1,40 MeshRenderer.model=core:cube', 'add Box position=0,1,-4 rotation=0,30,0 MeshRenderer.model=core:cube', 'add Far position=3,1.5,-9 scale=1,3,1 MeshRenderer.model=core:cube', 'set Camera position=0,1.7,3', 'cam position=0,1.7,3 rotation=-5,0,0', 'wait 60', shot('cam_off', 20)]
+    for k, v in (('videoSharpness', 1), ('videoCompression', 1), ('lensDirt', 1), ('lensDrops', 1)):
+        look += [f'set Environment PostProcess.{k}={v}', 'wait 2', shot(f'cam_{k}', 20), f'set Environment PostProcess.{k}=0']
+    run('\n'.join(look + ['wait 2', shot('cam_off2', 20)]))
+    off = picture(WORK / 'cam_off.png'); still = abs(off - picture(WORK / 'cam_off2.png')).mean()
+    assert still < 1, f'something stays after it is off: {still:.2f}'
+    for k in ('videoSharpness', 'videoCompression', 'lensDirt', 'lensDrops'):
+        d = abs(off - picture(WORK / f'cam_{k}.png')).mean()
+        assert .05 < d < 25, f'{k} changes the picture by {d:.2f}'
 
 
 def test_package():

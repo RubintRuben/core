@@ -47,9 +47,14 @@ struct Bus : Node<BusParams> {
 inline void busProcess(ma_node* n, const float** in, ma_uint32* a, float** out, ma_uint32* b) { static_cast<Bus*>(n)->process(in[0], out[0], min(*a, *b)); }
 inline ma_node_vtable s_bus{busProcess, nullptr, 1, 1, MA_NODE_FLAG_CONTINUOUS_PROCESSING};
 
+// ---- the small microphone of a camera: no deep bass, dull treble, a level that it sets by itself. A bang drives it into its limit, then everything else is quiet for a moment ----
+struct Microphone { std::atomic<f32> amount{0}; f32 m = 0, heard = 0, gain = 1, deep[2] = {}, low[2][2] = {};
+    void process(f32* x, u32 n) { const f32 want = amount.load(std::memory_order_relaxed); if (want <= 0 && m < 1e-3f) { m = 0; return; } const f32 kd = pole(95), kl = pole(9500), up = 1 - std::exp(-1 / (kRate * .004f)), down = 1 - std::exp(-1 / (kRate * .55f));
+        for (u32 i = 0; i < n; i++) { m += (want - m) * .0002f; f32 y[2]; for (int c = 0; c < 2; c++) { const f32 v = x[i * 2 + c]; deep[c] += (v - deep[c]) * kd; f32 &p = low[c][0], &q = low[c][1]; p += (v - deep[c] * .8f - p) * kl; q += (p - q) * kl; y[c] = q; }
+            const f32 loud = max(std::fabs(y[0]), std::fabs(y[1])); heard += (loud - heard) * (loud > heard ? up : down); gain = clamp(std::sqrt(.16f / max(heard, .01f)), .32f, 1.9f); for (int c = 0; c < 2; c++) { const f32 v = y[c] * gain * 1.35f; f32& o = x[i * 2 + c]; o += (std::tanh(v) * .92f - o) * m; } } } };
 // ---- limiter at the end: a hundred explosions at once stay clean ----
-struct Limiter { ma_node_base base; f32 ahead[256] = {}; u32 at = 0; f32 gain = 1, hold = 1;
-    void process(const f32* x, f32* y, u32 n) { for (u32 i = 0; i < n; i++, at++) { const f32 p = max(std::fabs(x[i * 2]), std::fabs(x[i * 2 + 1])), want = p > .96f ? .96f / p : 1; hold = want < hold ? want : hold + (1 - hold) * .00012f; gain += (hold - gain) * (hold < gain ? .06f : .01f); f32* d = &ahead[(at & 127) * 2]; y[i * 2] = clamp(d[0] * gain, -1.f, 1.f); y[i * 2 + 1] = clamp(d[1] * gain, -1.f, 1.f); d[0] = x[i * 2]; d[1] = x[i * 2 + 1]; } } };
+struct Limiter { ma_node_base base; Microphone mic; vector<f32> heard; f32 ahead[256] = {}; u32 at = 0; f32 gain = 1, hold = 1;
+    void process(const f32* x, f32* y, u32 n) { if (mic.amount.load(std::memory_order_relaxed) > 0 || mic.m > 0) { heard.assign(x, x + n * 2); mic.process(heard.data(), n); x = heard.data(); } for (u32 i = 0; i < n; i++, at++) { const f32 p = max(std::fabs(x[i * 2]), std::fabs(x[i * 2 + 1])), want = p > .96f ? .96f / p : 1; hold = want < hold ? want : hold + (1 - hold) * .00012f; gain += (hold - gain) * (hold < gain ? .06f : .01f); f32* d = &ahead[(at & 127) * 2]; y[i * 2] = clamp(d[0] * gain, -1.f, 1.f); y[i * 2 + 1] = clamp(d[1] * gain, -1.f, 1.f); d[0] = x[i * 2]; d[1] = x[i * 2 + 1]; } } };
 inline void limiterProcess(ma_node* n, const float** in, ma_uint32* a, float** out, ma_uint32* b) { static_cast<Limiter*>(n)->process(in[0], out[0], min(*a, *b)); }
 inline ma_node_vtable s_limiter{limiterProcess, nullptr, 1, 1, MA_NODE_FLAG_CONTINUOUS_PROCESSING};
 } // namespace core::dsp
